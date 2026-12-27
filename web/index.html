@@ -38,7 +38,8 @@
       <button class="icon-btn" id="btn-ai-config" title="AI 服务配置">
         <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       </button>
-      <a class="btn ghost" id="link-api" href="/api" target="_blank" rel="noreferrer">REST API</a>
+      <!-- AI 后台任务按钮：列表页锚在「导入 JSON」左侧，进编辑器时由 main.js 挪到「底图」左侧；悬停展开任务面板 -->
+      <div id="ai-tasks"></div>
       <button class="btn" id="btn-import" title="可同时选中草稿 JSON 和旧的 .notes.json（中文会并进图层描述）">导入 JSON</button>
       <button class="btn" id="btn-templates" title="从内置或我的模板新建草稿">
         <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.2" fill="currentColor" opacity=".55"/></svg>
@@ -62,6 +63,7 @@
         <p>把 JSON + bbox 变成能看、能拖、能导出的画布。改完自动存回服务端。</p>
       </div>
       <div class="hero-side">
+        <button class="btn" id="btn-batch" title="批量删除 / 复制多份草稿">批量编辑</button>
         <label class="search">
           <svg viewBox="0 0 16 16" class="i"><circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.2 10.2 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           <input id="search" type="search" placeholder="搜索名称或描述" autocomplete="off" spellcheck="false">
@@ -72,6 +74,18 @@
     </div>
 
     <div class="grid" id="grid"></div>
+
+    <!-- 批量编辑模式：吸底操作条 -->
+    <div class="batch-bar" id="batch-bar" hidden>
+      <span id="batch-count">已选 0 份</span>
+      <i class="batch-sep"></i>
+      <button class="btn tiny" type="button" id="batch-all">全选结果</button>
+      <button class="btn tiny" type="button" id="batch-none">清空</button>
+      <span class="batch-sp"></span>
+      <button class="btn tiny" type="button" id="batch-dup">复制所选</button>
+      <button class="btn tiny danger" type="button" id="batch-del">删除所选</button>
+      <button class="btn tiny" type="button" id="batch-exit">退出</button>
+    </div>
 
     <div class="empty" id="empty" hidden>
       <div class="empty-art" aria-hidden="true">
@@ -394,6 +408,123 @@
     <footer class="mini-foot">
       <button class="btn" type="button" id="mini-cancel">取消</button>
       <button class="btn primary" type="submit" id="mini-ok">确定</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- AI 多模型档案配置：左列档案列表，右侧详情（Cherry Studio 风格） -->
+<dialog id="ai-dialog">
+  <form class="mini-sheet ai-sheet" id="ai-form" method="dialog">
+    <header class="mini-head"><b>AI 模型配置</b><button type="button" class="icon-btn" id="ai-close">✕</button></header>
+    <div class="ai-layout">
+      <aside class="ai-side">
+        <button class="btn ai-add" type="button" id="ai-add">＋ 新建档案</button>
+        <div class="ai-side-list" id="ai-side-list"></div>
+      </aside>
+      <div class="ai-main">
+        <div class="ai-summary-row"><p class="ai-summary" id="ai-summary"></p></div>
+        <label class="field"><span>档案名称<em>选模型的时候显示这个名字</em></span>
+          <input id="ai-name" type="text" placeholder="比如：DeepSeek-R1（推理）">
+        </label>
+        <label class="field"><span>服务商预设</span><select id="ai-preset"></select></label>
+        <label class="field"><span>接口地址 baseUrl</span>
+          <input id="ai-baseurl" type="text" placeholder="https://api.example.com/v1">
+        </label>
+        <label class="field"><span id="ai-key-label">API key</span>
+          <input id="ai-key" type="password" placeholder="sk-…" autocomplete="off">
+        </label>
+        <div class="ai-actions">
+          <span class="ai-test-result" id="ai-test-result" title=""></span>
+          <button class="btn" type="button" id="ai-check" title="拉取该地址下的全部模型并验证 key，勾选要用的后应用">检查并获取模型</button>
+        </div>
+        <div class="field"><span>可用模型<em id="ai-models-count"></em></span>
+          <div class="ai-models-list" id="ai-models-list"></div>
+          <div class="ai-row">
+            <input id="ai-model-add" type="text" placeholder="手动添加模型名（自定义服务商）">
+            <button class="btn" type="button" id="ai-model-add-btn">添加</button>
+          </div>
+        </div>
+        <hr class="ai-sep">
+        <p class="ai-assign-tip">功能绑定（用的时候还能临时换）</p>
+        <div class="ai-assign">
+          <label class="field"><span>生成画布</span><select id="ai-bind-draft"></select></label>
+          <label class="field"><span>描述润色</span><select id="ai-bind-polish"></select></label>
+          <label class="field"><span>图生模板</span><select id="ai-bind-imageTemplate"></select></label>
+        </div>
+        <div class="ai-danger-zone">
+          <button class="ai-save-btn" type="button" id="ai-save-keep" title="保存当前配置，弹窗不关闭，可以继续编辑">保存</button>
+          <button class="ai-danger-btn" type="button" id="ai-del">删除这个档案</button>
+        </div>
+      </div>
+    </div>
+    <footer class="mini-foot">
+      <button class="btn" type="button" id="ai-cancel">取消</button>
+      <button class="btn primary" type="submit" id="ai-save">保存</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- 运行日志：诊断日志查看（列表页「运行日志」按钮打开；JS 错误也上报到这里） -->
+<dialog id="logs-dialog">
+  <div class="mini-sheet logs-sheet">
+    <header class="mini-head logs-head"><b>运行日志</b>
+      <label class="logs-only-err"><input id="logs-err-only" type="checkbox">只看错误</label>
+      <button class="btn tiny" type="button" id="logs-refresh">刷新</button>
+      <button class="btn tiny" type="button" id="logs-export">导出</button>
+      <button class="btn tiny" type="button" id="logs-clear">清空</button>
+      <button type="button" class="icon-btn" id="logs-close">✕</button>
+    </header>
+    <div class="logs-list" id="logs-list"></div>
+  </div>
+</dialog>
+
+<!-- AI 生成画布：文字生成 / 参考图生成 两个页签 -->
+<dialog id="gen-dialog">
+  <form class="mini-sheet" id="gen-form" method="dialog">
+    <header class="mini-head gen-head">
+      <nav class="gen-tabs">
+        <button type="button" class="gen-tab active" id="gen-tab-text" data-tab="text">文字生成画布</button>
+        <button type="button" class="gen-tab" id="gen-tab-image" data-tab="image">参考图生成画布</button>
+      </nav>
+      <button type="button" class="icon-btn" id="gen-close">✕</button>
+    </header>
+    <div class="gen-body">
+      <section class="gen-pane" id="gen-pane-text">
+        <p class="dlg-msg">写一句画面想法，AI 出一份带框带描述的完整草稿，进去后可以继续拖拽调整。</p>
+        <label class="field"><span>画面想法</span>
+          <textarea id="gen-idea" rows="3" placeholder="比如：夏日冷饮海报，木桌上一杯柠檬茶，薄荷点缀，右上角留白放标题"></textarea>
+        </label>
+        <label class="field"><span>画布比例</span>
+          <select id="gen-ratio"></select>
+        </label>
+        <label class="field"><span>目标像素</span>
+          <select id="gen-mp">
+            <option value="1">1 MP</option>
+            <option value="1.5" selected>1.5 MP</option>
+            <option value="2">2 MP</option>
+            <option value="4">4 MP</option>
+          </select>
+        </label>
+        <label class="field"><span>模型</span><select id="gen-model-text"></select></label>
+      </section>
+      <section class="gen-pane" id="gen-pane-image" hidden>
+        <p class="dlg-msg">选一张参考图，AI 复刻它的版面和内容，生成一份能直接编辑的草稿。尺寸跟参考图比例走。</p>
+        <label class="field"><span>布局要求<em>可选，比如：照这个布局，但左边放大</em></span>
+          <textarea id="gen-requirement" rows="2" placeholder="不填就完全按参考图来"></textarea>
+        </label>
+        <div class="field"><span>参考图</span>
+          <div class="gen-image-picker" id="gen-image-picker" title="点击选择参考图">
+            <img id="gen-image-preview" alt="" hidden>
+            <span id="gen-image-hint">点击选择图片（JPG / PNG / WebP）</span>
+          </div>
+          <input type="file" id="gen-image-file" accept="image/*" hidden>
+        </div>
+        <label class="field"><span>模型<em>建议选带「视」标的视觉模型</em></span><select id="gen-model-image"></select></label>
+      </section>
+    </div>
+    <footer class="mini-foot">
+      <button class="btn" type="button" id="gen-cancel">取消</button>
+      <button class="btn primary" type="submit" id="gen-submit">生成</button>
     </footer>
   </form>
 </dialog>

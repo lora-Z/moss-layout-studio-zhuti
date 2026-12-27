@@ -146,7 +146,7 @@ export function formDialog({ title, message = '', fields = [], okText = '确定'
     $('#mini-ok').textContent = okText;
     $('#mini-ok').className = `btn ${danger ? 'danger' : 'primary'}`;
     $('#mini-cancel').textContent = cancelText;
-    $('#mini-body').innerHTML = (message ? `<p>${message}</p>` : '') + fields.map(fieldHTML).join('');
+    $('#mini-body').innerHTML = (message ? `<p class="dlg-msg">${esc(message)}</p>` : '') + fields.map(fieldHTML).join('');
     dialogResult = null;
     dialogResolve = resolve;
     dlg.returnValue = '';
@@ -258,3 +258,19 @@ export const slug = (name) => String(name || 'layout')
   .replace(/[\\/:*?"<>|\s]+/g, '-')
   .replace(/^-+|-+$/g, '')
   .slice(0, 60) || 'layout';
+
+/** 图片文件压成最长边 maxSide 的 JPEG dataURL：省 token，也稳过模型的大小限制。
+ * 896/0.8 是视觉结构分析的平衡点：版面结构不需要细节，token 数大约是 1280/0.85 的一半。 */
+export async function fileToScaledDataUrl(file, maxSide = 896) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.8);
+  } finally {
+    bitmap.close?.();
+  }
+}

@@ -30,7 +30,7 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from moss import __version__, spec
 from moss import ai as ai_mod
@@ -156,14 +156,24 @@ def parse_data_url(data_url):
     return raw, ext
 
 
-def _require_ai(cfg):
-    if not ai_mod.is_configured(cfg):
-        raise ApiError("还没配置 AI 服务：填好接口地址、模型和 API key 再用", 400)
+def ai_config_payload(store):
+    """配置回显：key 一律打码，档案带 configured 标记方便前端筛选。"""
+    return {
+        "configured": any(ai_mod.is_configured(ai_mod.profile_cfg(p)) for p in store["profiles"]),
+        "profiles": [{
+            "id": p["id"], "name": p["name"], "preset": p["preset"],
+            "baseUrl": p["baseUrl"], "model": p["model"], "models": p["models"],
+            "fetched": p.get("fetched", []),
+            "configured": ai_mod.is_configured(ai_mod.profile_cfg(p)),
+            "keyMasked": ai_mod.mask_key(p["key"]),
+        } for p in store["profiles"]],
+        "assign": dict(store["assign"]),
+        "lastUsed": dict(store["lastUsed"]),
+    }
 
 
 def ai_draft_route(cfg, body):
     """AI 生成 → 归一化 → 校验（不合格把错误清单喂回 AI 重试一次）→ 入库。"""
-    _require_ai(cfg)
     idea = str(body.get("idea") or "").strip()
     if not idea:
         raise ApiError("先写一句画面想法，比如“夏日冷饮海报，木桌上一杯柠檬茶”")
@@ -271,9 +281,197 @@ def save_user_template(payload):
     return _load_template_file(path, built_in=False)
 
 
+def ai_polish_stream_route(cfg, body):
+    """流式润色：NDJSON 推进度（阶段 + 收到字符数），最后一行 {"t":"done","caption":...}。"""
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise ApiError("先写点内容再润色")
+    kind = body.get("kind") if body.get("kind") in ("summary", "item") else "item"
+    context = str(body.get("context") or "")[:600]
+    target = 260.0 if kind == "summary" else 130.0  # 预期产出字符量，用来折算百分比
+
+    def gen():
+        try:
+            yield {"t": "stage", "name": "润色中"}
+            stream = ai_mod.polish_caption_stream(cfg, kind, text, context)
+            while True:
+                event = next(stream)
+                if event.get("t") == "chars":
+                    event["pct"] = min(94, round(event["n"] / target * 94))
+                yield event
+        except StopIteration as stop:
+            yield {"t": "done", "caption": stop.value}
+        except ai_mod.AiError as error:
+            yield {"t": "error", "message": str(error)}
+
+    return {"__stream__": gen()}
+
+
+def ai_draft_stream_route(cfg, body):
+    """流式生成草稿：NDJSON 推进度（生成/校验/自我修正阶段），最后一行给完整结果。"""
+    idea = str(body.get("idea") or "").strip()
+    if not idea:
+        raise ApiError("先写一句画面想法，比如“夏日冷饮海报，木桌上一杯柠檬茶”")
+    width = spec._as_int(body.get("width"), None)
+    height = spec._as_int(body.get("height"), None)
+    example_json = (ASSETS_DIR / "example.draft.json").read_text(encoding="utf-8")
+    target = max(400.0, float(len(example_json)))  # 产出 JSON 的预期字符量
+
+    def gen():
+        try:
+            errors = None
+            while True:
+                yield {"t": "stage", "name": "自我修正中" if errors else "生成中"}
+                stream = ai_mod.generate_draft_stream(cfg, idea, width, height, example_json,
+                                                      error_feedback=errors)
+                while True:
+                    try:
+                        event = next(stream)
+                    except StopIteration as stop:
+                        data = stop.value
+                        break
+                    if event.get("t") == "chars":
+                        event["pct"] = min(88, round(event["n"] / target * 88))
+                    yield event
+                doc, warnings = spec.normalize_doc(data, width, height)
+                yield {"t": "stage", "name": "校验中", "pct": 92}
+                errors, extra = spec.validate(doc)
+                if not errors:
+                    break
+            yield {"t": "stage", "name": "保存草稿", "pct": 97}
+            name = clean_name(data.get("name"), "AI 生成画布")
+            record = STORE.create(name, doc["width"], doc["height"], *spec.split_notes(doc))
+            yield {"t": "done", "layout": public_layout(record), "warnings": warnings + extra}
+        except ai_mod.AiError as error:
+            yield {"t": "error", "message": str(error)}
+
+    return {"__stream__": gen()}
+
+
+def ai_image_draft_stream_route(cfg, body):
+    """流式参考图生草稿：NDJSON 推阶段和字符进度，最后一行给完整结果。"""
+    data_url = str(body.get("data_url") or "")
+    if not data_url:
+        raise ApiError("先选一张参考图")
+    if len(data_url) > 6_000_000:
+        raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
+    raw, _ext = parse_data_url(data_url)
+    if len(raw) > 4 * 1024 * 1024:
+        raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
+    requirement = str(body.get("requirement") or "").strip()[:600]
+    example_json = (ASSETS_DIR / "example.draft.json").read_text(encoding="utf-8")
+    target = max(400.0, float(len(example_json)))
+
+    def gen():
+        try:
+            errors = None
+            while True:
+                yield {"t": "stage", "name": "自我修正中" if errors else "分析参考图中"}
+                stream = ai_mod.draft_from_image_stream(cfg, data_url, requirement, example_json,
+                                                        error_feedback=errors)
+                while True:
+                    try:
+                        event = next(stream)
+                    except StopIteration as stop:
+                        data = stop.value
+                        break
+                    if event.get("t") == "chars":
+                        event["pct"] = min(88, round(event["n"] / target * 88))
+                    yield event
+                doc, warnings = spec.normalize_doc(data)
+                yield {"t": "stage", "name": "校验中", "pct": 92}
+                errors, extra = spec.validate(doc)
+                if not errors:
+                    break
+            yield {"t": "stage", "name": "保存草稿", "pct": 97}
+            name = clean_name(data.get("name"), "参考图画布")
+            record = STORE.create(name, doc["width"], doc["height"], *spec.split_notes(doc))
+            yield {"t": "done", "layout": public_layout(record), "warnings": warnings + extra}
+        except ai_mod.AiError as error:
+            yield {"t": "error", "message": str(error)}
+
+    return {"__stream__": gen()}
+
+
+def ai_image_template_stream_route(cfg, body):
+    """流式参考图生模板：NDJSON 推阶段和字符进度，最后一行 {"t":"done","template":...}。"""
+    data_url = str(body.get("data_url") or "")
+    if len(data_url) > 6_000_000:
+        raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
+    raw, _ext = parse_data_url(data_url)
+    if len(raw) > 4 * 1024 * 1024:
+        raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
+    example_json = (ASSETS_DIR / "example.draft.json").read_text(encoding="utf-8")
+    target = max(400.0, float(len(example_json)))
+
+    def gen():
+        try:
+            errors = None
+            while True:
+                yield {"t": "stage", "name": "自我修正中" if errors else "分析参考图中"}
+                stream = ai_mod.template_from_image_stream(cfg, data_url, example_json,
+                                                           error_feedback=errors)
+                while True:
+                    try:
+                        event = next(stream)
+                    except StopIteration as stop:
+                        data = stop.value
+                        break
+                    if event.get("t") == "chars":
+                        event["pct"] = min(88, round(event["n"] / target * 88))
+                    yield event
+                doc, _ = spec.normalize_doc(data)
+                yield {"t": "stage", "name": "校验中", "pct": 92}
+                errors, _ = spec.validate(doc)
+                if not errors:
+                    break
+            yield {"t": "stage", "name": "保存模板", "pct": 97}
+            tpl = save_user_template({
+                "name": data.get("name") or "参考图模板",
+                "category": "参考图",
+                "kind": "skeleton",
+                "desc": f"来自参考图分析 · {doc['width']}×{doc['height']}",
+                "doc": doc,
+            })
+            yield {"t": "done", "template": tpl}
+        except ai_mod.AiError as error:
+            yield {"t": "error", "message": str(error)}
+
+    return {"__stream__": gen()}
+
+
+def ai_image_draft_route(cfg, body):
+    """参考图 → 视觉模型复刻版面 → 建成草稿直接进编辑器。"""
+    data_url = str(body.get("data_url") or "")
+    if not data_url:
+        raise ApiError("先选一张参考图")
+    if len(data_url) > 6_000_000:
+        raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
+    raw, _ext = parse_data_url(data_url)
+    if len(raw) > 4 * 1024 * 1024:
+        raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
+    requirement = str(body.get("requirement") or "").strip()[:600]
+    example_json = (ASSETS_DIR / "example.draft.json").read_text(encoding="utf-8")
+
+    data = ai_mod.draft_from_image(cfg, data_url, requirement, example_json)
+    doc, warnings = spec.normalize_doc(data)
+    errors, extra = spec.validate(doc)
+    if errors:
+        # 常见小毛病给模型一次自我修正的机会
+        data = ai_mod.draft_from_image(cfg, data_url, requirement, example_json,
+                                       error_feedback=errors)
+        doc, warnings = spec.normalize_doc(data)
+        errors, extra = spec.validate(doc)
+        if errors:
+            raise ApiError("AI 生成的草稿没过校验：" + "；".join(errors[:6]), 422)
+
+    name = clean_name(data.get("name"), "参考图画布")
+    record = STORE.create(name, doc["width"], doc["height"], *spec.split_notes(doc))
+    return {"layout": public_layout(record), "warnings": warnings + extra}
+
+
 def ai_image_template_route(cfg, body):
     """参考图 → 视觉模型析构 → 存为「我的模板」。"""
-    _require_ai(cfg)
     data_url = str(body.get("data_url") or "")
     if len(data_url) > 6_000_000:
         raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
@@ -365,12 +563,21 @@ def api_index():
             {"method": "PUT", "path": "/api/templates/{id}", "desc": "更新我的模板：{name?, category?, kind?, desc?, doc?}（内置不可改）"},
             {"method": "DELETE", "path": "/api/templates/{id}", "desc": "删除我的模板（内置不可删）"},
             {"method": "GET", "path": "/api/health", "desc": "健康检查"},
-            {"method": "GET", "path": "/api/ai/config", "desc": "AI 配置状态（key 只回打码值）"},
-            {"method": "PUT", "path": "/api/ai/config", "desc": "保存 AI 配置：{preset?, baseUrl, model, key?（空=保留原 key）, clear_key?}"},
-            {"method": "POST", "path": "/api/ai/test", "desc": "AI 连通测试"},
-            {"method": "POST", "path": "/api/ai/draft", "desc": "AI 生成草稿：{idea, width?, height?} → 建好的草稿"},
-            {"method": "POST", "path": "/api/ai/polish", "desc": "AI 润色描述：{kind: summary|item, text, context?}"},
-            {"method": "POST", "path": "/api/ai/image-template", "desc": "参考图 → 视觉模型析构 → 存为模板：{data_url}（需视觉模型）"},
+            {"method": "GET", "path": "/api/logs", "desc": "运行日志（倒序，?limit=200）：{logs: [...]}"},
+            {"method": "POST", "path": "/api/logs", "desc": "前端 JS 错误上报：{level, kind, summary, detail, ctx}"},
+            {"method": "DELETE", "path": "/api/logs", "desc": "清空运行日志"},
+            {"method": "GET", "path": "/api/ai/config", "desc": "AI 配置状态：多档案 profiles + 功能绑定 assign + lastUsed（key 只回打码值）"},
+            {"method": "PUT", "path": "/api/ai/config", "desc": "保存 AI 配置：{profiles: [{id?, name?, preset?, baseUrl, model（默认）, models?（可用模型集合）, key?（空=按 id 保留原 key）, caps?}], assign?（值=档案id 或 档案id:模型名）, lastUsed?}"},
+            {"method": "POST", "path": "/api/ai/models", "desc": "拉取服务商模型列表：{profile?} 或 {baseUrl, key?} → {models: []}"},
+            {"method": "POST", "path": "/api/ai/test", "desc": "AI 连通测试：{profile?} 或 {baseUrl, model, key?（空=按 profile 补已存 key）}，不落盘"},
+            {"method": "POST", "path": "/api/ai/draft", "desc": "AI 生成草稿：{idea, width?, height?, profile?} → 建好的草稿"},
+            {"method": "POST", "path": "/api/ai/draft-stream", "desc": "AI 生成草稿（NDJSON 流式进度）：{idea, width?, height?, profile?}"},
+            {"method": "POST", "path": "/api/ai/polish-stream", "desc": "AI 润色（NDJSON 流式进度）：{kind, text, context?, profile?} → caption"},
+            {"method": "POST", "path": "/api/ai/polish", "desc": "AI 润色描述：{kind: summary|item, text, context?, profile?}"},
+            {"method": "POST", "path": "/api/ai/image-template", "desc": "参考图 → 视觉模型析构 → 存为模板：{data_url, profile?}（建议视觉模型）"},
+            {"method": "POST", "path": "/api/ai/image-draft", "desc": "参考图 → 视觉模型复刻版面 → 建草稿进编辑器：{data_url, requirement?, profile?}（建议视觉模型）"},
+            {"method": "POST", "path": "/api/ai/image-draft-stream", "desc": "参考图生草稿（NDJSON 流式进度）：{data_url, requirement?, profile?}"},
+            {"method": "POST", "path": "/api/ai/image-template-stream", "desc": "参考图生模板（NDJSON 流式进度）：{data_url, profile?} → template"},
         ],
     }
 
@@ -380,6 +587,21 @@ def route(method, path, body, query):
         return api_index()
     if path == "/api/health":
         return {"ok": True, "version": __version__, "data": str(STORE.root)}
+
+    if path == "/api/logs":
+        if method == "GET":
+            limit = parse_qs(query).get("limit", ["200"])[0]
+            return {"logs": STORE.list_logs(spec._as_int(limit, 200))}
+        if method == "DELETE":
+            STORE.clear_logs()
+            return {"ok": True}
+    if path == "/api/logs" and method == "POST":
+        # 前端 JS 错误上报（window.onerror / unhandledrejection）
+        ctx = body.get("ctx") if isinstance(body.get("ctx"), dict) else {}
+        STORE.log(level="error", source="front", kind=str(body.get("kind") or "js")[:30],
+                  summary=str(body.get("summary") or "未知错误")[:300],
+                  detail=str(body.get("detail") or "")[:2000], ctx=ctx)
+        return {"ok": True}
 
     if path == "/api/layouts":
         if method == "GET":
@@ -447,43 +669,88 @@ def route(method, path, body, query):
             raise ApiError("没有这个模板", 404)
         target.unlink()
         return {"ok": True}
-    # ── AI 辅助：配置 / 连通测试 / 生成草稿 / 润色 ────────────────────────
+    # ── AI 辅助：档案配置 / 模型列表 / 连通测试 / 生成草稿 / 润色 / 图生模板 ──
     if path.startswith("/api/ai"):
         if not AI_LOCAL:
             raise ApiError("AI 接口只在默认监听 127.0.0.1 时开放（局域网模式下已关闭）", 403)
-        cfg = ai_mod.load_config(STORE.root)
+        store = ai_mod.load_store(STORE.root)
 
         if path == "/api/ai/config" and method == "GET":
-            return {
-                "configured": ai_mod.is_configured(cfg),
-                "preset": cfg["preset"],
-                "baseUrl": cfg["baseUrl"],
-                "model": cfg["model"],
-                "keyMasked": ai_mod.mask_key(cfg["key"]),
-            }
+            return ai_config_payload(store)
         if path == "/api/ai/config" and method == "PUT":
-            saved = ai_mod.save_config(STORE.root, body, keep_key=not body.get("clear_key"))
-            return {
-                "configured": ai_mod.is_configured(saved),
-                "keyMasked": ai_mod.mask_key(saved["key"]),
-            }
+            return ai_config_payload(ai_mod.save_store(STORE.root, body))
+        if path == "/api/ai/models" and method == "POST":
+            # 两种用法：按已有档案拉（profile=id），或配置弹窗里用未保存的地址/key 现场拉
+            pid = str(body.get("profile") or "").strip()
+            base_url = str(body.get("baseUrl") or "").strip()
+            if base_url:
+                key = str(body.get("key") or "").strip()
+                if not key and pid:
+                    prof = next((p for p in store["profiles"] if p["id"] == pid), None)
+                    key = prof["key"] if prof else ""
+                if not key:
+                    raise ApiError("这个地址还没存过 key，先填上再拉取模型列表", 400)
+                cfg = {"baseUrl": base_url, "model": "", "key": key, "caps": []}
+            else:
+                cfg, _prof = ai_mod.resolve_profile(store, pid)
+            return {"models": ai_mod.list_models(cfg)}
         if path == "/api/ai/test" and method == "POST":
-            _require_ai(cfg)
+            # 两种用法：按档案测（profile=id），或配置弹窗里用未保存的表单值现场测
+            base_url = str(body.get("baseUrl") or "").strip()
+            if base_url:
+                pid = str(body.get("profile") or "").strip()
+                key = str(body.get("key") or "").strip()
+                if not key and pid:
+                    prof = next((p for p in store["profiles"] if p["id"] == pid), None)
+                    key = prof["key"] if prof else ""
+                model = str(body.get("model") or "").strip()
+                if not key:
+                    raise ApiError("这个地址还没存过 key，先填上再测试", 400)
+                if not model:
+                    raise ApiError("先填模型名再测试", 400)
+                cfg = {"baseUrl": base_url, "model": model, "key": key, "caps": []}
+            else:
+                cfg, _prof = ai_mod.resolve_profile(store, body.get("profile"))
             reply = ai_mod.chat(cfg, [{"role": "user", "content": "收到请只回复两个字：正常"}],
                                 timeout=ai_mod.TEST_TIMEOUT)
             return {"ok": True, "reply": reply[:60]}
         if path == "/api/ai/draft" and method == "POST":
+            cfg, prof = ai_mod.resolve_profile(store, body.get("profile"), "draft")
+            ai_mod.note_last_used(STORE.root, "draft", prof["id"])
             return ai_draft_route(cfg, body)
         if path == "/api/ai/polish" and method == "POST":
-            _require_ai(cfg)
+            cfg, prof = ai_mod.resolve_profile(store, body.get("profile"), "polish")
+            ai_mod.note_last_used(STORE.root, "polish", prof["id"])
             text = str(body.get("text") or "").strip()
             if not text:
                 raise ApiError("先写点内容再润色")
             kind = body.get("kind") if body.get("kind") in ("summary", "item") else "item"
             caption = ai_mod.polish_caption(cfg, kind, text, str(body.get("context") or "")[:600])
             return {"caption": caption}
+        if path == "/api/ai/polish-stream" and method == "POST":
+            cfg, prof = ai_mod.resolve_profile(store, body.get("profile"), "polish")
+            ai_mod.note_last_used(STORE.root, "polish", prof["id"])
+            return ai_polish_stream_route(cfg, body)
+        if path == "/api/ai/draft-stream" and method == "POST":
+            cfg, prof = ai_mod.resolve_profile(store, body.get("profile"), "draft")
+            ai_mod.note_last_used(STORE.root, "draft", prof["id"])
+            return ai_draft_stream_route(cfg, body)
         if path == "/api/ai/image-template" and method == "POST":
+            cfg, prof = ai_mod.resolve_profile(store, body.get("profile"), "imageTemplate")
+            ai_mod.note_last_used(STORE.root, "imageTemplate", prof["id"])
             return ai_image_template_route(cfg, body)
+        if path == "/api/ai/image-draft" and method == "POST":
+            cfg, prof = ai_mod.resolve_profile(store, body.get("profile"), "imageTemplate")
+            ai_mod.note_last_used(STORE.root, "imageTemplate", prof["id"])
+            return ai_image_draft_route(cfg, body)
+        if path == "/api/ai/image-draft-stream" and method == "POST":
+            cfg, prof = ai_mod.resolve_profile(store, body.get("profile"), "imageTemplate")
+            ai_mod.note_last_used(STORE.root, "imageTemplate", prof["id"])
+            return ai_image_draft_stream_route(cfg, body)
+        if path == "/api/ai/image-template-stream" and method == "POST":
+            cfg, prof = ai_mod.resolve_profile(store, body.get("profile"), "imageTemplate")
+            ai_mod.note_last_used(STORE.root, "imageTemplate", prof["id"])
+            return ai_image_template_stream_route(cfg, body)
 
     match = re.fullmatch(r"/api/layouts/(\d+)", path)
     if match:
@@ -572,27 +839,70 @@ class Handler(BaseHTTPRequestHandler):
         self.dispatch("DELETE")
 
     def dispatch(self, method):
+        started = time.monotonic()
+        parsed = urlsplit(self.path)
+        path = unquote(parsed.path)
+        status = 200
+        error_text = ""
+        tb = ""
+        body = {}
         try:
-            parsed = urlsplit(self.path)
-            path = unquote(parsed.path)
             if path.startswith("/api"):
                 body = self.read_body() if method in ("POST", "PUT", "PATCH") else {}
                 result = route(method, path, body, parsed.query)
                 if isinstance(result, dict) and "__file__" in result:
                     self.send_file(result["__file__"], cache="private, max-age=60")
+                elif isinstance(result, dict) and "__stream__" in result:
+                    stream_error = self.send_stream(result["__stream__"])
+                    if stream_error:
+                        status = 500
+                        error_text = stream_error
                 else:
                     self.send_json(result)
             elif method == "GET":
                 self.serve_static(path)
+                return  # 静态资源不记日志
             else:
                 raise ApiError("不支持的请求", 405)
         except ApiError as error:
+            status = error.status
+            error_text = error.message
             self.send_json({"error": error.message, **error.extra}, error.status)
+        except ai_mod.AiError as error:
+            status = error.status
+            error_text = error.message
+            self.send_json({"error": error.message}, error.status)
         except BrokenPipeError:
-            pass
+            return  # 客户端提前断开，没有可记的响应
         except Exception as error:  # noqa: BLE001
+            status = 500
+            error_text = str(error)
+            tb = traceback.format_exc()
             traceback.print_exc()
             self.send_json({"error": f"服务器内部错误：{error}"}, 500)
+        self._log_api(method, path, status, started, body, error_text, tb)
+
+    def _log_api(self, method, path, status, started, body, error_text, tb=""):
+        """把一次 API 请求写进诊断日志；日志接口自身和健康检查不记。"""
+        if path == "/api/logs" or path == "/api/health":
+            return
+        duration = int((time.monotonic() - started) * 1000)
+        level = "error" if status >= 400 or error_text else "info"
+        detail = error_text + (f"\n{tb}" if tb else "")
+        ctx = {"ver": __version__}
+        if path.startswith("/api/ai/") and isinstance(body, dict):
+            # 业务上下文：输入摘要 + 用的哪个模型（不含全文和图片）
+            for key in ("idea", "requirement", "text", "kind", "profile", "thinking"):
+                if body.get(key) not in (None, ""):
+                    ctx[key] = str(body[key])[:50]
+            if body.get("data_url"):
+                ctx["image_bytes"] = len(str(body["data_url"]))
+        try:
+            STORE.log(level=level, source="server", kind="api",
+                      summary=f"{method} {path} → {status}", detail=detail,
+                      duration_ms=duration, ctx=ctx)
+        except Exception:  # noqa: BLE001
+            pass  # 日志写失败不影响主请求
 
     def read_body(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -618,6 +928,25 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(raw)
+
+    def send_stream(self, items):
+        """NDJSON 流式响应：逐行写 JSON 事件并立即冲刷，写完关闭连接。
+        返回流里的错误消息（t==='error' 事件），供日志记录；正常结束返回空串。"""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        error_text = ""
+        try:
+            for item in items:
+                if isinstance(item, dict) and item.get("t") == "error":
+                    error_text = str(item.get("message") or "流式任务失败")
+                self.wfile.write((json.dumps(item, ensure_ascii=False) + "\n").encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return error_text
 
     def send_file(self, file_path, cache="no-cache"):
         path = Path(file_path)

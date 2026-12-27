@@ -29,7 +29,21 @@ CREATE TABLE IF NOT EXISTS layouts (
     updated_at  TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_layouts_updated ON layouts(updated_at DESC);
+CREATE TABLE IF NOT EXISTS logs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          TEXT    NOT NULL,
+    level       TEXT    NOT NULL,
+    source      TEXT    NOT NULL,
+    kind        TEXT    NOT NULL,
+    summary     TEXT    NOT NULL,
+    detail      TEXT    NOT NULL DEFAULT '',
+    duration_ms INTEGER,
+    ctx         TEXT    NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_logs_id ON logs(id DESC);
 """
+
+MAX_LOGS = 500  # 诊断日志滚动上限，超限删最旧的
 
 
 def now_iso():
@@ -201,6 +215,34 @@ class Store:
                 self.set_image(created["id"], copy_name, row["image_name"] or "")
                 created = self.get(created["id"])
         return created
+
+    # ── 运行日志（排查 bug 用，滚动保留 MAX_LOGS 条） ─────────────────────
+    def log(self, level, source, kind, summary, detail="", duration_ms=None, ctx=None):
+        """写一条诊断日志；长文本截断，key/图片不落库（调用方保证）。"""
+        with self._db() as conn:
+            conn.execute(
+                "INSERT INTO logs (ts, level, source, kind, summary, detail, duration_ms, ctx) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (now_iso(), level, source, kind, str(summary)[:300],
+                 str(detail or "")[:2000], duration_ms, _dumps(ctx or {})))
+            conn.execute("DELETE FROM logs WHERE id <= (SELECT MAX(id) - ? FROM logs)",
+                         (MAX_LOGS,))
+
+    def list_logs(self, limit=200):
+        with self._db() as conn:
+            rows = conn.execute("SELECT * FROM logs ORDER BY id DESC LIMIT ?",
+                                (int(limit),)).fetchall()
+        return [
+            {"id": r["id"], "ts": r["ts"], "level": r["level"], "source": r["source"],
+             "kind": r["kind"], "summary": r["summary"], "detail": r["detail"],
+             "duration_ms": r["duration_ms"], "ctx": _loads(r["ctx"], {})}
+            for r in rows
+        ]
+
+    def clear_logs(self):
+        with self._db() as conn:
+            conn.execute("DELETE FROM logs")
+            conn.execute("DELETE FROM sqlite_sequence WHERE name = 'logs'")
 
     # ── 底图 ──────────────────────────────────────────────────────────────
     def set_image(self, layout_id, path, original_name=""):

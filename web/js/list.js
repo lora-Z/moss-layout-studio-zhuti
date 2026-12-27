@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { aiGenerateDraft, openAiConfig } from './ai.js';
+import { openAiGenerate, openAiConfig } from './ai.js';
 import { openTemplatePicker, saveDraftAsTemplate } from './templates.js';
 import { sizeFor } from './layout.js';
 import { thumbSVG } from './thumb.js';
@@ -10,10 +10,21 @@ import {
 let entries = [];
 let query = '';
 let bound = false;
+let batchMode = false;      // 批量编辑模式：点卡片改选中，不再直接进编辑器
+let batchSel = new Set();   // 批量模式里选中的草稿 id
+
+let aiHooked = false; // 后台任务完成事件的监听只挂一次
 
 export async function mountList() {
   if (!bound) bind();
   await refresh();
+  // 后台 AI 任务完成时刷新列表，新草稿直接出现（事件来自 ai.js，解耦避免循环引用）
+  if (!aiHooked) {
+    aiHooked = true;
+    window.addEventListener('ai-draft-created', () => {
+      if (!$('#view-list').hidden) refresh();
+    });
+  }
 }
 
 function bind() {
@@ -21,7 +32,7 @@ function bind() {
   $('#btn-new').addEventListener('click', createLayout);
   $('#btn-empty-new').addEventListener('click', createLayout);
   $('#btn-example').addEventListener('click', loadExample);
-  $('#btn-ai').addEventListener('click', aiGenerateDraft);
+  $('#btn-ai').addEventListener('click', openAiGenerate);
   $('#btn-ai-config').addEventListener('click', openAiConfig);
   $('#btn-templates').addEventListener('click', () => openTemplatePicker());
   $('#btn-import').addEventListener('click', () => $('#file-json').click());
@@ -31,13 +42,38 @@ function bind() {
     render();
   });
   $('#grid').addEventListener('click', onGridClick);
+  $('#btn-batch').addEventListener('click', () => setBatchMode(!batchMode));
+  $('#batch-exit').addEventListener('click', () => setBatchMode(false));
+  $('#batch-all').addEventListener('click', () => {
+    filteredEntries().forEach((entry) => batchSel.add(entry.id));
+    updateBatchBar();
+    render();
+  });
+  $('#batch-none').addEventListener('click', () => {
+    batchSel.clear();
+    updateBatchBar();
+    render();
+  });
+  $('#batch-dup').addEventListener('click', batchDuplicate);
+  $('#batch-del').addEventListener('click', batchRemove);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && batchMode) setBatchMode(false);
+  });
   $('#grid').addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     if (event.target.closest('.dots')) return;
     const card = event.target.closest('.card');
     if (!card) return;
     event.preventDefault();
-    openLayout(Number(card.dataset.id));
+    const id = Number(card.dataset.id);
+    if (batchMode) {
+      if (batchSel.has(id)) batchSel.delete(id);
+      else batchSel.add(id);
+      updateBatchBar();
+      render();
+      return;
+    }
+    openLayout(id);
   });
   document.addEventListener('keydown', (event) => {
     if (event.key !== '/' || $('#view-list').hidden) return;
@@ -59,10 +95,7 @@ function bind() {
 }
 
 function setupDesktop() {
-  if (!window.pywebview) return false;
-  const link = $('#link-api');
-  if (link) link.hidden = true;
-  return true;
+  return Boolean(window.pywebview);
 }
 
 async function refresh() {
@@ -75,11 +108,15 @@ async function refresh() {
   }
 }
 
-function render() {
+function filteredEntries() {
   const needle = query.toLowerCase();
-  const filtered = needle
+  return needle
     ? entries.filter((entry) => `${entry.name} ${entry.caption}`.toLowerCase().includes(needle))
     : entries;
+}
+
+function render() {
+  const filtered = filteredEntries();
 
   const totalItems = entries.reduce((sum, entry) => sum + entry.item_count, 0);
   $('#stats').textContent = entries.length ? `${entries.length} 份 · ${totalItems} 个元素` : '';
@@ -106,12 +143,17 @@ function render() {
 
 function cardHTML(entry) {
   const caption = entry.caption ? esc(entry.caption) : '还没有整图描述';
-  return `<article class="card" data-id="${entry.id}" tabindex="0" role="button" aria-label="${esc(entry.name)}">
+  const selected = batchSel.has(entry.id);
+  const cls = `card${batchMode ? ' batch' : ''}${selected ? ' picked' : ''}`;
+  const pick = batchMode ? `<span class="pick${selected ? ' on' : ''}"></span>` : '';
+  const dots = batchMode ? '' : '<button class="dots" data-menu="' + entry.id + '" title="更多操作" aria-label="更多操作">⋯</button>';
+  return `<article class="${cls}" data-id="${entry.id}" tabindex="0" role="button" aria-label="${esc(entry.name)}">
+    ${pick}
     <div class="thumb">${thumbSVG({ id: entry.id, width: entry.width, height: entry.height, items: entry.items })}</div>
     <div class="card-body">
       <div class="ctop">
         <h3>${esc(entry.name)}</h3>
-        <button class="dots" data-menu="${entry.id}" title="更多操作" aria-label="更多操作">⋯</button>
+        ${dots}
       </div>
       <p class="ccap${entry.caption ? '' : ' is-empty'}">${caption}</p>
       <div class="cmeta">
@@ -126,6 +168,64 @@ function cardHTML(entry) {
   </article>`;
 }
 
+/** 进入 / 退出批量编辑模式。 */
+function setBatchMode(on) {
+  batchMode = on;
+  if (!on) batchSel.clear();
+  const btn = $('#btn-batch');
+  btn.textContent = on ? '退出批量' : '批量编辑';
+  btn.classList.toggle('active', on);
+  $('#batch-bar').hidden = !on;
+  updateBatchBar();
+  render();
+}
+
+function updateBatchBar() {
+  $('#batch-count').textContent = `已选 ${batchSel.size} 份`;
+  $('#batch-dup').disabled = !batchSel.size;
+  $('#batch-del').disabled = !batchSel.size;
+}
+
+/** 批量复制：逐个调现有接口，个别失败不中断，最后汇总。 */
+async function batchDuplicate() {
+  const ids = [...batchSel];
+  let ok = 0;
+  let fail = 0;
+  for (const id of ids) {
+    try {
+      await api.duplicate(id);
+      ok += 1;
+    } catch {
+      fail += 1;
+    }
+  }
+  toast(`复制完成：成功 ${ok} 份${fail ? `，失败 ${fail} 份` : ''}`, fail ? 'error' : 'ok');
+  setBatchMode(false);
+  await refresh();
+}
+
+/** 批量删除：确认后逐个删除，汇总结果。 */
+async function batchRemove() {
+  const ids = [...batchSel];
+  const go = await confirmDialog('批量删除草稿',
+    `将删除选中的 ${ids.length} 份草稿，该操作不可恢复。确定要删除吗？`,
+    { danger: true, okText: '全部删除' });
+  if (!go) return;
+  let ok = 0;
+  let fail = 0;
+  for (const id of ids) {
+    try {
+      await api.remove(id);
+      ok += 1;
+    } catch {
+      fail += 1;
+    }
+  }
+  toast(`删除完成：成功 ${ok} 份${fail ? `，失败 ${fail} 份` : ''}`, fail ? 'error' : 'ok');
+  setBatchMode(false);
+  await refresh();
+}
+
 function findEntry(id) {
   return entries.find((entry) => entry.id === id);
 }
@@ -135,10 +235,17 @@ function openLayout(id) {
 }
 
 function onGridClick(event) {
-  const dots = event.target.closest('.dots');
   const card = event.target.closest('.card');
   if (!card) return;
   const id = Number(card.dataset.id);
+  if (batchMode) {
+    if (batchSel.has(id)) batchSel.delete(id);
+    else batchSel.add(id);
+    updateBatchBar();
+    render();
+    return;
+  }
+  const dots = event.target.closest('.dots');
   if (dots) {
     event.preventDefault();
     event.stopPropagation();

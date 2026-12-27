@@ -3,13 +3,15 @@
 // 还提供：存为模板（卡片菜单进入）、导入/导出 JSON、参考图生成模板（需视觉模型）。
 
 import { api } from './api.js';
-import { aiConfigured } from './ai.js';
+import { aiBusyProgress } from './ai-progress.js';
+import { pickImageTemplateProfile } from './ai.js';
 import { thumbSVG } from './thumb.js';
-import { $, $$, esc, toast, formDialog, confirmDialog, downloadText, slug } from './ui.js';
+import { $, $$, esc, toast, formDialog, confirmDialog, downloadText, slug, fileToScaledDataUrl } from './ui.js';
 
 const KIND_LABEL = { skeleton: '骨架', example: '范例' };
 
 let templates = [];
+let tplImageProfile = null; // 参考图生成模板时挑好的档案
 let filterKind = 'all';
 let filterCategory = 'all';
 let bound = false;
@@ -424,9 +426,11 @@ async function promptTemplateMeta(defaults = {}, title = '存为我的模板') {
   });
 }
 
-/** 参考图生成模板：上传图 → 视觉模型析构 → 存为我的模板（需配置视觉模型）。 */
+/** 参考图生成模板：挑模型 → 上传图 → 视觉模型析构 → 存为我的模板。 */
 async function templateFromImage() {
-  if (!(await aiConfigured())) return;
+  const profile = await pickImageTemplateProfile();
+  if (!profile) return;
+  tplImageProfile = profile;
   $('#file-tpl-image').click();
 }
 
@@ -443,27 +447,15 @@ async function onImagePicked(event) {
   }
   toast('AI 正在分析参考图结构，约十几秒…');
   try {
-    const res = await api.aiImageTemplate({ data_url: dataUrl });
+    const res = await api.aiImageTemplateStream(
+      { data_url: dataUrl, profile: tplImageProfile },
+      (event, task) => aiBusyProgress(task, event),
+    );
     toast(`已生成模板「${res.template.name}」，在「我的」里`, 'ok');
     filterKind = 'mine';
     filterCategory = 'all';
     await refresh();
   } catch (error) {
     toast(error.message, 'error');
-  }
-}
-
-// 前端 canvas 缩放：把大图压到最长边 1280 的 JPEG，省 token 也稳过模型限制
-async function fileToScaledDataUrl(file, maxSide = 1280) {
-  const bitmap = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.85);
-  } finally {
-    bitmap.close?.();
   }
 }
