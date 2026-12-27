@@ -1,0 +1,46 @@
+{
+  "name": "产品海报 3:4",
+  "category": "海报电商",
+  "kind": "skeleton",
+  "desc": "满幅背景 + 中段主体 + 顶部标题 + 底部信息条，通用产品海报骨架",
+  "doc": {
+    "width": 864,
+    "height": 1152,
+    "summary": {
+      "caption": "A clean product poster layout: full-bleed quiet backdrop, centered hero product in the middle band, bold title block on top, small info strip at the bottom / 产品海报版式：满幅安静背景，中段居中主体产品，顶部大标题区，底部小信息条。",
+      "meta": ["product poster"],
+      "canvas": "single",
+      "palette": ["#F4EFE6", "#2B2B2B", "#C9762B"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Full-bleed soft neutral backdrop with gentle top-left light and a touch of paper grain; keep it quiet so the product stands out / 满幅浅中性背景，左上方柔光，细微纸纹；保持安静，突出产品。",
+        "bbox": [0, 0, 864, 1152]
+      },
+      {
+        "label": "object",
+        "caption": "The hero product standing centered on a subtle contact shadow: replace with your product and note material, color, finish and reflections concretely / 主体产品居中立于浅浅的接触投影上：替换成你的产品，写清材质、颜色、光泽与反射。",
+        "bbox": [192, 336, 672, 872]
+      },
+      {
+        "label": "text",
+        "caption": "Large bold serif title, 2-6 characters, deep ink color, tight letter spacing, no backing panel / 大号加粗衬线主标题，2~6 字，深墨色，字距紧凑，无底板。",
+        "text": "主标题",
+        "bbox": [96, 96, 768, 216]
+      },
+      {
+        "label": "text",
+        "caption": "One-line selling point in a quiet sans-serif, 8-14 characters, medium gray, sitting right under the title / 一句卖点，安静的无衬线体，8~14 字，中灰色，紧贴主标题下方。",
+        "text": "一句卖点",
+        "bbox": [96, 240, 560, 304]
+      },
+      {
+        "label": "text",
+        "caption": "Small bottom info strip with wide letter spacing, faint and quiet: brand, spec, date / 底部小信息条，字距拉开，弱化处理：品牌、规格、日期。",
+        "text": "品牌 · 规格 · 日期",
+        "bbox": [96, 1008, 768, 1072]
+      }
+    ]
+  }
+}

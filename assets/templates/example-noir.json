@@ -1,0 +1,51 @@
+{
+  "name": "夜行人 · 成品范例",
+  "category": "成品范例",
+  "kind": "example",
+  "desc": "人物夜景海报成品：学习人物描述、光色氛围与遮挡关系的写法",
+  "doc": {
+    "width": 832,
+    "height": 1248,
+    "summary": {
+      "caption": "A cinematic night-street poster: a lone figure in a long coat walking under neon signs, wet asphalt stretching color reflections below, quiet tension with generous negative space. Muted thriller one-sheet look. / 电影感夜景海报：长衣独行者在霓虹招牌下走过，湿漉沥青路面在下方向上拉伸出色彩倒影，安静的张力和大片留白，克制的惊悚片一张式海报气质。",
+      "meta": ["cinematic poster", "night street"],
+      "canvas": "single",
+      "palette": ["#0B1220", "#F43F5E", "#F5C518", "#DCE3EA"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "A rain-soaked night street facade filling the whole frame: deep blue-black shadow, muted storefront windows, faint neon glow bleeding into low fog. / 满幅雨夜街景立面：深蓝黑影调，街铺橱窗微光，霓虹光晕渗进低处薄雾。",
+        "bbox": [0, 0, 832, 1248]
+      },
+      {
+        "label": "object",
+        "caption": "A coral-red neon shop sign on the left edge, tube glow softening into the fog, partially cropped by the frame. / 左缘珊瑚红霓虹招牌，灯管光晕在雾中变柔，被画框裁掉一角。",
+        "bbox": [60, 96, 360, 560],
+        "palette": ["#F43F5E"]
+      },
+      {
+        "label": "character",
+        "caption": "A lone figure in a long charcoal coat walking toward the viewer, head slightly lowered, hands in pockets; the right side of their body overlaps the neon glow with a cool rim light tracing the shoulder line. / 长炭灰大衣的独行身影迎面走来，头微低，双手插袋；右侧身体与霓虹光晕重叠，冷色轮廓光勾出肩线。",
+        "bbox": [336, 300, 604, 1000]
+      },
+      {
+        "label": "object",
+        "caption": "Elongated neon reflections stretched on the wet asphalt under the figure, vertical color streaks in red and amber, dimmer than the signs themselves. / 人物脚下湿沥青上拉长的霓虹倒影，红与琥珀色的纵向光条，比招牌本身更暗。",
+        "bbox": [240, 1000, 688, 1180]
+      },
+      {
+        "label": "text",
+        "caption": "A large cold-white sans-serif title at the top left, wide letter spacing, sitting quietly over the dark facade. / 左上大号冷白无衬线片名，字距拉开，安静地压在深色街景上。",
+        "text": "夜行人",
+        "bbox": [80, 72, 560, 180]
+      },
+      {
+        "label": "text",
+        "caption": "A small faint-gray credit line at the lower right corner, wide tracking. / 右下角小号淡灰信息行，字距拉开。",
+        "text": "冬 · 上映",
+        "bbox": [536, 1160, 752, 1204]
+      }
+    ]
+  }
+}

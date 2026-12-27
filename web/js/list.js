@@ -1,5 +1,8 @@
 import { api } from './api.js';
-import { COLORS, sizeFor } from './layout.js';
+import { aiGenerateDraft, openAiConfig } from './ai.js';
+import { openTemplatePicker, saveDraftAsTemplate } from './templates.js';
+import { sizeFor } from './layout.js';
+import { thumbSVG } from './thumb.js';
 import {
   $, esc, toast, timeAgo, formDialog, confirmDialog, showMenu, downloadText, copyText, slug,
 } from './ui.js';
@@ -18,6 +21,9 @@ function bind() {
   $('#btn-new').addEventListener('click', createLayout);
   $('#btn-empty-new').addEventListener('click', createLayout);
   $('#btn-example').addEventListener('click', loadExample);
+  $('#btn-ai').addEventListener('click', aiGenerateDraft);
+  $('#btn-ai-config').addEventListener('click', openAiConfig);
+  $('#btn-templates').addEventListener('click', () => openTemplatePicker());
   $('#btn-import').addEventListener('click', () => $('#file-json').click());
   $('#file-json').addEventListener('change', importFile);
   $('#search').addEventListener('input', (event) => {
@@ -101,7 +107,7 @@ function render() {
 function cardHTML(entry) {
   const caption = entry.caption ? esc(entry.caption) : '还没有整图描述';
   return `<article class="card" data-id="${entry.id}" tabindex="0" role="button" aria-label="${esc(entry.name)}">
-    <div class="thumb">${thumb(entry)}</div>
+    <div class="thumb">${thumbSVG({ id: entry.id, width: entry.width, height: entry.height, items: entry.items })}</div>
     <div class="card-body">
       <div class="ctop">
         <h3>${esc(entry.name)}</h3>
@@ -118,43 +124,6 @@ function cardHTML(entry) {
       </div>
     </div>
   </article>`;
-}
-
-function thumb(entry) {
-  const width = entry.width || 1024;
-  const height = entry.height || 1024;
-  const pad = 0.075;
-  const stroke = Math.max(1, width / 800);
-  const viewBox = `${-width * pad} ${-height * pad} ${width * (1 + pad * 2)} ${height * (1 + pad * 2)}`;
-
-  const rects = (entry.items || []).slice(0, 80).map((item) => {
-    const box = (item.bbox || []).map(Number);
-    if (box.length !== 4 || box.some((n) => !Number.isFinite(n))) return '';
-    const x1 = Math.max(0, Math.min(width, box[0]));
-    const y1 = Math.max(0, Math.min(height, box[1]));
-    const x2 = Math.max(0, Math.min(width, box[2]));
-    const y2 = Math.max(0, Math.min(height, box[3]));
-    if (x2 <= x1 || y2 <= y1) return '';
-    const color = COLORS[item.label] || '#8b95a5';
-    const ground = (x2 - x1) >= width * 0.9 && (y2 - y1) >= height * 0.9;
-    return `<rect x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}" rx="${width * 0.005}" fill="${color}" fill-opacity="${ground ? 0.05 : 0.15}" stroke="${color}" stroke-opacity="${ground ? 0.35 : 0.8}" stroke-width="${stroke}"/>`;
-  }).join('');
-
-  const empty = (entry.items || []).length ? '' : `<text x="${width / 2}" y="${height / 2 + width * 0.008}" text-anchor="middle" font-family="ui-monospace,monospace" font-size="${Math.max(12, width * 0.024)}" letter-spacing="${width * 0.005}" fill="#b6bdc9">EMPTY</text>`;
-
-  return `<svg class="mini" viewBox="${viewBox}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-    <defs>
-      <pattern id="grid${entry.id}" width="${width / 10}" height="${height / 10}" patternUnits="userSpaceOnUse">
-        <path d="M ${width / 10} 0 L 0 0 0 ${height / 10}" fill="none" stroke="#2c5a96" stroke-opacity="0.12" stroke-width="${stroke}"/>
-      </pattern>
-      <filter id="shadow${entry.id}" x="-25%" y="-25%" width="150%" height="150%">
-        <feDropShadow dx="0" dy="${height * 0.012}" stdDeviation="${width * 0.018}" flood-color="#000" flood-opacity="0.6"/>
-      </filter>
-    </defs>
-    <rect width="${width}" height="${height}" fill="#fbfaf6" filter="url(#shadow${entry.id})"/>
-    <rect width="${width}" height="${height}" fill="url(#grid${entry.id})"/>
-    ${rects}${empty}
-  </svg>`;
 }
 
 function findEntry(id) {
@@ -187,6 +156,7 @@ function openCardMenu(anchor, id) {
     { sep: true },
     { label: '重命名', onClick: () => renameLayout(entry) },
     { label: '复制一份', onClick: () => duplicateLayout(entry) },
+    { label: '存为模板', onClick: () => saveDraftAsTemplate(entry) },
     { label: '复制 MOSS 提示词', onClick: () => copyPrompt(entry) },
     { label: '下载草稿 JSON', onClick: () => downloadDraft(entry) },
     { sep: true },

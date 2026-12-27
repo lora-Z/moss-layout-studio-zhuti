@@ -1,0 +1,40 @@
+{
+  "name": "公众号头图 21:9",
+  "category": "卡片",
+  "kind": "skeleton",
+  "desc": "左侧标题组 + 右侧视觉锚点，超宽文章头图骨架",
+  "doc": {
+    "width": 1344,
+    "height": 576,
+    "summary": {
+      "caption": "An ultra-wide article header: title stack on the left, one visual anchor on the right, quiet middle ground / 超宽公众号头图：左侧标题组，右侧单个视觉锚点，中部留白安静。",
+      "meta": ["article header", "banner"],
+      "canvas": "single",
+      "palette": ["#101828", "#F76B15", "#F8FAFC"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Deep near-black backdrop filling the frame with a subtle warm glow rising from the right / 近黑深色背景铺满全图，右侧升起一点暖光。",
+        "bbox": [0, 0, 1344, 576]
+      },
+      {
+        "label": "text",
+        "caption": "One strong title line, bold, near-white, vertically centered on the left / 一行有力标题，加粗，近白色，左侧垂直居中。",
+        "text": "文章标题",
+        "bbox": [96, 128, 772, 286]
+      },
+      {
+        "label": "text",
+        "caption": "Small muted kicker under the title: column name and issue / 标题下方的小号弱化信息：栏目名与期号。",
+        "text": "栏目 · 期号",
+        "bbox": [96, 330, 700, 406]
+      },
+      {
+        "label": "object",
+        "caption": "Right visual anchor: a single object or scene crop with clean edges, slightly warm-lit / 右侧视觉锚点：单一物体或场景裁切，边缘干净，带一点暖光。",
+        "bbox": [872, 80, 1272, 496]
+      }
+    ]
+  }
+}

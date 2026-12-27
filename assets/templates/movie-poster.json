@@ -1,0 +1,40 @@
+{
+  "name": "电影海报 2:3",
+  "category": "海报电商",
+  "kind": "skeleton",
+  "desc": "上部人物主体 + 下部片名 + 底部信息行，氛围感一张式海报",
+  "doc": {
+    "width": 832,
+    "height": 1248,
+    "summary": {
+      "caption": "A moody one-sheet movie poster: atmospheric backdrop, lead figure in the upper half, condensed gold title below, thin credit line at the bottom / 氛围感电影海报：氛围背景铺满，上半部主角人物，下方窄衬线金色片名，底部一行纤细信息。",
+      "meta": ["movie poster", "cinematic"],
+      "canvas": "single",
+      "palette": ["#0B0F14", "#C8A24B", "#D8D4CC"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Moody night-gradient backdrop filling the frame: deep teal fading to black, faint low fog, generous dark negative space at the bottom for type / 夜色渐变背景铺满全图：深青渐入黑，低处薄雾，底部留出大片深色负空间给文字。",
+        "bbox": [0, 0, 832, 1248]
+      },
+      {
+        "label": "character",
+        "caption": "The lead figure from the thighs up in the upper half, rim-lit from the left, three-quarter face, coat catching wind; their lower body sinks into the fog / 主角大腿以上景别居于上半部，左侧轮廓光，四分之三侧脸，衣角带风；下半身沉入雾中。",
+        "bbox": [206, 120, 626, 800]
+      },
+      {
+        "label": "text",
+        "caption": "Big condensed serif film title, tight leading, warm gold, centered / 大号窄衬线片名，行距紧凑，暖金色，居中。",
+        "text": "片名",
+        "bbox": [96, 912, 736, 1044]
+      },
+      {
+        "label": "text",
+        "caption": "One thin credit line at the bottom, wide tracking, small-caps feel, muted gray / 底部一行纤细信息，字距拉开，小型大写感，哑灰。",
+        "text": "导演 / 主演 / 上映档期",
+        "bbox": [96, 1096, 736, 1152]
+      }
+    ]
+  }
+}

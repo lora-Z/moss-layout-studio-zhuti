@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from moss import __version__, spec
+from moss import ai as ai_mod
 from moss.store import Store
 
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -85,6 +86,7 @@ IMAGE_TYPES = {
 }
 
 STORE: Store | None = None
+AI_LOCAL = False  # create_app 按监听地址更新；AI 接口只在本机回环监听时开放，局域网模式一律 403
 
 
 # ── 错误 ──────────────────────────────────────────────────────────────────
@@ -154,6 +156,189 @@ def parse_data_url(data_url):
     return raw, ext
 
 
+def _require_ai(cfg):
+    if not ai_mod.is_configured(cfg):
+        raise ApiError("还没配置 AI 服务：填好接口地址、模型和 API key 再用", 400)
+
+
+def ai_draft_route(cfg, body):
+    """AI 生成 → 归一化 → 校验（不合格把错误清单喂回 AI 重试一次）→ 入库。"""
+    _require_ai(cfg)
+    idea = str(body.get("idea") or "").strip()
+    if not idea:
+        raise ApiError("先写一句画面想法，比如“夏日冷饮海报，木桌上一杯柠檬茶”")
+    width = spec._as_int(body.get("width"), None)
+    height = spec._as_int(body.get("height"), None)
+    example_json = (ASSETS_DIR / "example.draft.json").read_text(encoding="utf-8")
+
+    data = ai_mod.generate_draft(cfg, idea, width, height, example_json)
+    doc, warnings = spec.normalize_doc(data, width, height)
+    errors, extra = spec.validate(doc)
+    if errors:
+        # 常见的小毛病（bbox 越界、text 缺失）给模型一次自我修正的机会
+        data = ai_mod.generate_draft(cfg, idea, width, height, example_json,
+                                     error_feedback=errors)
+        doc, warnings = spec.normalize_doc(data, width, height)
+        errors, extra = spec.validate(doc)
+        if errors:
+            raise ApiError("AI 生成的草稿没过校验：" + "；".join(errors[:6]), 422)
+
+    name = clean_name(data.get("name"), "AI 生成画布")
+    record = STORE.create(name, doc["width"], doc["height"], *spec.split_notes(doc))
+    return {"layout": public_layout(record), "warnings": warnings + extra}
+
+
+# ── 模板 ──────────────────────────────────────────────────────────────────
+
+TPL_CATEGORIES = ("海报电商", "社交内容", "漫画分格", "卡片", "成品范例", "参考图")
+
+
+def _builtin_templates_dir():
+    return ASSETS_DIR / "templates"
+
+
+def _user_templates_dir():
+    return Path(STORE.root) / "templates"
+
+
+def _tpl_name_to_file(name):
+    """模板名转安全文件名（只做文件名，不含路径成分）。"""
+    stem = re.sub(r'[\\/:*?"<>|\s]+', "-", str(name or "")).strip("-.")[:40]
+    return stem or "template"
+
+
+def _load_template_file(path, built_in):
+    """读单个模板文件并补齐元数据；结构不对返回 None。"""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("doc"), dict):
+        return None
+    name = clean_name(data.get("name"), path.stem)
+    doc, _ = spec.normalize_doc(data["doc"])
+    return {
+        "id": Path(path).stem,
+        "name": name,
+        "category": clean_name(data.get("category"), "未分类")[:20],
+        "kind": data.get("kind") if data.get("kind") in ("skeleton", "example") else "skeleton",
+        "desc": clean_name(data.get("desc"), "")[:120],
+        "builtIn": built_in,
+        "doc": doc,
+    }
+
+
+def list_templates():
+    """内置 + 用户的全部模板；内置在前，各按名字排序。"""
+    out = []
+    builtin_dir = _builtin_templates_dir()
+    if builtin_dir.is_dir():
+        for path in sorted(builtin_dir.glob("*.json")):
+            tpl = _load_template_file(path, built_in=True)
+            if tpl:
+                out.append(tpl)
+    user_dir = _user_templates_dir()
+    user_dir.mkdir(parents=True, exist_ok=True)
+    for path in sorted(user_dir.glob("*.json")):
+        tpl = _load_template_file(path, built_in=False)
+        if tpl:
+            out.append(tpl)
+    return out
+
+
+def save_user_template(payload):
+    """校验并写入一个用户模板；返回模板元数据。"""
+    doc_raw = payload.get("doc")
+    if not isinstance(doc_raw, dict):
+        raise ApiError("模板缺少 doc（标准草稿结构）")
+    doc, _ = spec.normalize_doc(doc_raw)
+    errors, _ = spec.validate(doc)
+    if errors:
+        raise ApiError("模板草稿没过校验：" + "；".join(errors[:6]), 422)
+    name = clean_name(payload.get("name"), "我的模板")
+    stem = _tpl_name_to_file(name)
+    user_dir = _user_templates_dir()
+    user_dir.mkdir(parents=True, exist_ok=True)
+    path = user_dir / f"{stem}-{int(time.time())}.json"
+    record = {
+        "name": name,
+        "category": clean_name(payload.get("category"), "我的模板")[:20],
+        "kind": payload.get("kind") if payload.get("kind") in ("skeleton", "example") else "skeleton",
+        "desc": clean_name(payload.get("desc"), "")[:120],
+        "doc": doc,
+    }
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    return _load_template_file(path, built_in=False)
+
+
+def ai_image_template_route(cfg, body):
+    """参考图 → 视觉模型析构 → 存为「我的模板」。"""
+    _require_ai(cfg)
+    data_url = str(body.get("data_url") or "")
+    if len(data_url) > 6_000_000:
+        raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
+    raw, _ext = parse_data_url(data_url)
+    if len(raw) > 4 * 1024 * 1024:
+        raise ApiError("参考图太大了，请用 3MB 以内的图片", 413)
+    example_json = (ASSETS_DIR / "example.draft.json").read_text(encoding="utf-8")
+
+    data = ai_mod.template_from_image(cfg, data_url, example_json)
+    doc, _ = spec.normalize_doc(data)
+    errors, _ = spec.validate(doc)
+    if errors:
+        data = ai_mod.template_from_image(cfg, data_url, example_json, error_feedback=errors)
+        doc, _ = spec.normalize_doc(data)
+        errors, _ = spec.validate(doc)
+        if errors:
+            raise ApiError("AI 分析的结构没过校验：" + "；".join(errors[:6]), 422)
+
+    tpl = save_user_template({
+        "name": data.get("name") or "参考图模板",
+        "category": "参考图",
+        "kind": "skeleton",
+        "desc": f"来自参考图分析 · {doc['width']}×{doc['height']}",
+        "doc": doc,
+    })
+    return {"template": tpl}
+
+
+def update_user_template(stem, payload):
+    """更新「我的模板」：元数据可改；带 doc 时覆盖内容（过校验）。内置不可改。"""
+    if "/" in stem or "\\" in stem or stem.startswith("."):
+        raise ApiError("模板 ID 不合法", 400)
+    builtin = _builtin_templates_dir() / f"{stem}.json"
+    if builtin.exists():
+        raise ApiError("内置模板不能修改，可以复制一份成我的再改", 400)
+    path = (_user_templates_dir() / f"{stem}.json").resolve()
+    if path.parent != _user_templates_dir().resolve() or not path.exists():
+        raise ApiError("没有这个模板", 404)
+
+    record = _load_template_file(path, built_in=False)
+    if not record:
+        raise ApiError("模板文件坏了，删掉重建吧", 500)
+
+    if payload.get("name") is not None:
+        record["name"] = clean_name(payload.get("name"), record["name"])
+    if payload.get("category") is not None:
+        record["category"] = clean_name(payload.get("category"), record["category"])[:20]
+    if payload.get("kind") in ("skeleton", "example"):
+        record["kind"] = payload["kind"]
+    if payload.get("desc") is not None:
+        record["desc"] = clean_name(payload.get("desc"), "")[:120]
+    if payload.get("doc") is not None:
+        doc, _ = spec.normalize_doc(payload["doc"])
+        errors, _ = spec.validate(doc)
+        if errors:
+            raise ApiError("新内容没过校验：" + "；".join(errors[:6]), 422)
+        record["doc"] = doc
+
+    path.write_text(json.dumps(
+        {k: record[k] for k in ("name", "category", "kind", "desc", "doc")},
+        ensure_ascii=False, indent=1,
+    ), encoding="utf-8")
+    return _load_template_file(path, built_in=False)
+
+
 # ── 路由 ──────────────────────────────────────────────────────────────────
 
 def api_index():
@@ -174,7 +359,18 @@ def api_index():
             {"method": "POST", "path": "/api/import", "desc": "导入：{name, json, width?, height?}"},
             {"method": "POST", "path": "/api/compile", "desc": "编译：{doc, klein?} → MOSS / 草稿 / Klein + 校验"},
             {"method": "GET", "path": "/api/example", "desc": "示例草稿"},
+            {"method": "GET", "path": "/api/templates", "desc": "全部模板（内置 + 我的）"},
+            {"method": "POST", "path": "/api/templates", "desc": "存为我的模板：{name, doc, category?, kind?, desc?}"},
+            {"method": "POST", "path": "/api/templates/import", "desc": "导入模板：{template: 对象或 JSON 字符串}"},
+            {"method": "PUT", "path": "/api/templates/{id}", "desc": "更新我的模板：{name?, category?, kind?, desc?, doc?}（内置不可改）"},
+            {"method": "DELETE", "path": "/api/templates/{id}", "desc": "删除我的模板（内置不可删）"},
             {"method": "GET", "path": "/api/health", "desc": "健康检查"},
+            {"method": "GET", "path": "/api/ai/config", "desc": "AI 配置状态（key 只回打码值）"},
+            {"method": "PUT", "path": "/api/ai/config", "desc": "保存 AI 配置：{preset?, baseUrl, model, key?（空=保留原 key）, clear_key?}"},
+            {"method": "POST", "path": "/api/ai/test", "desc": "AI 连通测试"},
+            {"method": "POST", "path": "/api/ai/draft", "desc": "AI 生成草稿：{idea, width?, height?} → 建好的草稿"},
+            {"method": "POST", "path": "/api/ai/polish", "desc": "AI 润色描述：{kind: summary|item, text, context?}"},
+            {"method": "POST", "path": "/api/ai/image-template", "desc": "参考图 → 视觉模型析构 → 存为模板：{data_url}（需视觉模型）"},
         ],
     }
 
@@ -218,6 +414,76 @@ def route(method, path, body, query):
         draft = json.loads((ASSETS_DIR / "example.draft.json").read_text(encoding="utf-8"))
         doc, _ = spec.normalize_doc(draft)
         return {"name": "晨间手冲 · 示例", "doc": doc}
+
+    # ── 模板：内置（assets/templates）+ 我的（data/templates） ────────────
+    if path == "/api/templates" and method == "GET":
+        return {"templates": list_templates()}
+    if path == "/api/templates" and method == "POST":
+        return {"template": save_user_template(body)}
+    if path == "/api/templates/import" and method == "POST":
+        raw = body.get("template")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                raise ApiError("模板文件不是合法 JSON")
+        if not isinstance(raw, dict):
+            raise ApiError("模板文件结构不对：缺少对象")
+        return {"template": save_user_template(raw)}
+
+    match = re.fullmatch(r"/api/templates/(.+)", path)
+    if match and method == "PUT":
+        return {"template": update_user_template(match.group(1), body)}
+    if match and method == "DELETE":
+        stem = match.group(1)
+        # 只允许删用户模板：拒绝路径成分，并把解析结果锁在用户模板目录内
+        if "/" in stem or "\\" in stem or stem.startswith("."):
+            raise ApiError("模板 ID 不合法", 400)
+        builtin = _builtin_templates_dir() / f"{stem}.json"
+        if builtin.exists():
+            raise ApiError("内置模板不能删除", 400)
+        target = (_user_templates_dir() / f"{stem}.json").resolve()
+        if target.parent != _user_templates_dir().resolve() or not target.exists():
+            raise ApiError("没有这个模板", 404)
+        target.unlink()
+        return {"ok": True}
+    # ── AI 辅助：配置 / 连通测试 / 生成草稿 / 润色 ────────────────────────
+    if path.startswith("/api/ai"):
+        if not AI_LOCAL:
+            raise ApiError("AI 接口只在默认监听 127.0.0.1 时开放（局域网模式下已关闭）", 403)
+        cfg = ai_mod.load_config(STORE.root)
+
+        if path == "/api/ai/config" and method == "GET":
+            return {
+                "configured": ai_mod.is_configured(cfg),
+                "preset": cfg["preset"],
+                "baseUrl": cfg["baseUrl"],
+                "model": cfg["model"],
+                "keyMasked": ai_mod.mask_key(cfg["key"]),
+            }
+        if path == "/api/ai/config" and method == "PUT":
+            saved = ai_mod.save_config(STORE.root, body, keep_key=not body.get("clear_key"))
+            return {
+                "configured": ai_mod.is_configured(saved),
+                "keyMasked": ai_mod.mask_key(saved["key"]),
+            }
+        if path == "/api/ai/test" and method == "POST":
+            _require_ai(cfg)
+            reply = ai_mod.chat(cfg, [{"role": "user", "content": "收到请只回复两个字：正常"}],
+                                timeout=ai_mod.TEST_TIMEOUT)
+            return {"ok": True, "reply": reply[:60]}
+        if path == "/api/ai/draft" and method == "POST":
+            return ai_draft_route(cfg, body)
+        if path == "/api/ai/polish" and method == "POST":
+            _require_ai(cfg)
+            text = str(body.get("text") or "").strip()
+            if not text:
+                raise ApiError("先写点内容再润色")
+            kind = body.get("kind") if body.get("kind") in ("summary", "item") else "item"
+            caption = ai_mod.polish_caption(cfg, kind, text, str(body.get("context") or "")[:600])
+            return {"caption": caption}
+        if path == "/api/ai/image-template" and method == "POST":
+            return ai_image_template_route(cfg, body)
 
     match = re.fullmatch(r"/api/layouts/(\d+)", path)
     if match:
@@ -424,7 +690,8 @@ def bind_server(host, port, attempts=20):
 
 def create_app(data_dir, host="127.0.0.1", port=0, attempts=20):
     """建好 store 并绑定端口，返回 (server, 实际端口)。CLI 和桌面版共用。"""
-    global STORE
+    global STORE, AI_LOCAL
+    AI_LOCAL = host in ("127.0.0.1", "localhost", "::1")
     try:
         STORE = Store(data_dir)
     except Exception as error:  # noqa: BLE001 - 数据目录问题要给人话

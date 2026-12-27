@@ -1,0 +1,34 @@
+{
+  "name": "手机壁纸 9:16",
+  "category": "社交内容",
+  "kind": "skeleton",
+  "desc": "安静背景 + 中部主意象 + 底部一句短句，留白型壁纸",
+  "doc": {
+    "width": 720,
+    "height": 1280,
+    "summary": {
+      "caption": "A minimal phone wallpaper: quiet dark backdrop, one serene motif floating in the middle band, a single short quote near the bottom / 极简手机壁纸：安静的深色背景，中部悬浮一个安静的主意象，底部一句短句。",
+      "meta": ["wallpaper", "minimal"],
+      "canvas": "single",
+      "palette": ["#101418", "#7DD3FC", "#E2E8F0"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Quiet deep-toned backdrop filling the frame with a very soft center glow, no texture noise / 安静的深色背景铺满全图，中心带极柔光晕，无杂纹理。",
+        "bbox": [0, 0, 720, 1280]
+      },
+      {
+        "label": "object",
+        "caption": "A single serene motif floating in generous negative space: minimal shapes, soft glow, no clutter / 单一安静的意象悬浮于大片留白中：极简形，柔光，不堆元素。",
+        "bbox": [150, 430, 570, 870]
+      },
+      {
+        "label": "text",
+        "caption": "One thin short line centered near the bottom, low contrast / 底部一行纤细短句，居中，低对比。",
+        "text": "一句短句",
+        "bbox": [96, 1096, 624, 1176]
+      }
+    ]
+  }
+}

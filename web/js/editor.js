@@ -1,4 +1,6 @@
 import { api } from './api.js';
+import { aiPolishField } from './ai.js';
+import { saveDocAsTemplate } from './templates.js';
 import {
   COLORS, LABELS, normDoc, pairsOverlap, hasOcclusion, sizeFor,
 } from './layout.js';
@@ -1014,6 +1016,23 @@ async function clearImage() {
   }
 }
 
+/* ── AI 润色 ──────────────────────────────────────────────────────────── */
+
+async function polishField(selector, kind) {
+  const el = $(selector);
+  if (!el) return;
+  const item = currentItem();
+  const context = kind === 'summary'
+    ? `体裁：${$('#s-meta').value || '未填'}；结构：${$('#s-canvas').value}；配色：${$('#s-pal').value || '未填'}`
+    : `图层类型：${KLABEL[item?.label] || item?.label || '未知'}；草稿：${S.name}`;
+  const polished = await aiPolishField({ kind, text: el.value, context });
+  if (!polished || polished === el.value) return;
+  // 先聚焦让 bindText 记下撤销快照，再派发 input 走既有更新管线
+  el.focus();
+  el.value = polished;
+  el.dispatchEvent(new Event('input'));
+}
+
 /* ── 事件绑定 ─────────────────────────────────────────────────────────── */
 
 function bind() {
@@ -1064,6 +1083,14 @@ function bind() {
     S.doc.summary.caption = value;
     updateSummaryCount();
   }, null);
+  $('#s-polish').addEventListener('click', () => polishField('#s-cap', 'summary'));
+  $('#f-polish').addEventListener('click', () => polishField('#f-cap', 'item'));
+  $('#b-tpl').addEventListener('click', async () => {
+    if (!S.doc) return;
+    // 先把草稿本身落盘，保证草稿和模板内容一致；模板取的是内存里的最新画布
+    if (S.dirty) await save({ silent: true });
+    await saveDocAsTemplate({ name: S.name, doc: S.doc });
+  });
   $('#s-meta').addEventListener('change', (event) => {
     pushUndo();
     S.doc.summary.meta = event.target.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);

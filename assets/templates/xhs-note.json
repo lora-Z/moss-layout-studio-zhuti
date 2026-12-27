@@ -1,0 +1,46 @@
+{
+  "name": "小红书图文 3:4",
+  "category": "社交内容",
+  "kind": "skeleton",
+  "desc": "顶部钩子标题 + 中部主图 + 要点清单 + 标签行，种草图文骨架",
+  "doc": {
+    "width": 864,
+    "height": 1152,
+    "summary": {
+      "caption": "A Xiaohongshu note layout: big hook title on top, hero photo in the middle, three takeaway lines and a hashtag row below / 小红书图文版式：顶部钩子大标题，中部主图，下方三行要点与标签行。",
+      "meta": ["social note", "sharing"],
+      "canvas": "single",
+      "palette": ["#FFF6F0", "#FF6E7A", "#3A2E2A"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Warm off-white paper backdrop filling the frame, flat and clean, slight warmth at the corners / 暖白纸感背景铺满全图，平整干净，四角略带暖意。",
+        "bbox": [0, 0, 864, 1152]
+      },
+      {
+        "label": "text",
+        "caption": "Big rounded-sans hook title, at most 2 lines, warm dark brown with one word in accent color / 大号圆体钩子标题，最多两行，暖棕为主，其中一个词用强调色。",
+        "text": "钩子标题",
+        "bbox": [80, 88, 784, 268]
+      },
+      {
+        "label": "object",
+        "caption": "Hero photo area: describe your photo subject and its background simply and concretely / 主图区：把照片主体和背景写清楚、写具体。",
+        "bbox": [80, 308, 784, 756]
+      },
+      {
+        "label": "text",
+        "caption": "Three short takeaway lines with comfortable leading and small dot bullets / 三行短要点，行距舒适，带小圆点。",
+        "text": "要点一\n要点二\n要点三",
+        "bbox": [80, 796, 784, 1004]
+      },
+      {
+        "label": "text",
+        "caption": "Hashtag row in the brand accent color, small and quiet / 标签行，品牌强调色，小而安静。",
+        "text": "#标签1 #标签2 #标签3",
+        "bbox": [80, 1036, 784, 1096]
+      }
+    ]
+  }
+}

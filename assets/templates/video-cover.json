@@ -1,0 +1,40 @@
+{
+  "name": "视频封面 16:9",
+  "category": "社交内容",
+  "kind": "skeleton",
+  "desc": "左侧两行大标题 + 右侧主体 + 左下栏目期号，横版封面骨架",
+  "doc": {
+    "width": 1280,
+    "height": 720,
+    "summary": {
+      "caption": "A horizontal video cover: dark gradient stage, subject anchored on the right, two-line heavy title stack on the left, small series tag at the lower left / 横版视频封面：深色渐变底，主体靠右，左侧两行加粗标题组，左下小栏目标签。",
+      "meta": ["video cover"],
+      "canvas": "single",
+      "palette": ["#0F172A", "#38BDF8", "#F8FAFC"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Dark blue-black gradient backdrop filling the frame, subtle vignette, quiet on the left for the title / 深蓝黑渐变背景铺满，轻微暗角，左侧保持安静给标题。",
+        "bbox": [0, 0, 1280, 720]
+      },
+      {
+        "label": "object",
+        "caption": "The subject anchored on the right third with clean rim light: replace with your topic's key visual / 主体锚定在右侧三分之一，干净的轮廓光：替换成你主题的关键视觉。",
+        "bbox": [688, 96, 1192, 624]
+      },
+      {
+        "label": "text",
+        "caption": "Two-line heavy title, left aligned, white with one accent-colored word / 两行加粗标题，左对齐，白色，其中一个词用强调色。",
+        "text": "封面标题",
+        "bbox": [80, 140, 620, 420]
+      },
+      {
+        "label": "text",
+        "caption": "Small mono-spaced series tag at the lower left, letter-spaced and subdued / 左下小号等宽栏目标签，字距拉开，弱化处理。",
+        "text": "栏目 · 第 N 期",
+        "bbox": [80, 470, 560, 556]
+      }
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "name": "电商主图 1:1",
+  "category": "海报电商",
+  "kind": "skeleton",
+  "desc": "顶部标题 + 中央主体 + 右下促销角标，平台主图骨架",
+  "doc": {
+    "width": 1024,
+    "height": 1024,
+    "summary": {
+      "caption": "An e-commerce hero image: bold headline across the top, hero product centered on a bright studio backdrop, saturated promo ribbon at the lower right / 电商主图：顶部通栏大标题，中央主体立于明亮棚拍背景，右下角高饱和促销角标。",
+      "meta": ["ecommerce", "main image"],
+      "canvas": "single",
+      "palette": ["#FFFFFF", "#E63946", "#1D1D1F"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Bright clean studio backdrop filling the frame, soft even lighting, faint floor gradient under the product / 明亮干净的棚拍背景铺满全图，光线柔和均匀，产品下方有淡淡的地面渐变。",
+        "bbox": [0, 0, 1024, 1024]
+      },
+      {
+        "label": "object",
+        "caption": "The hero product front and center with crisp edges and a soft drop shadow: replace with your SKU and write its material, color and key features / 主体产品正居中，边缘清晰，带柔和投影：替换成你的商品，写清材质、颜色与核心特征。",
+        "bbox": [292, 240, 732, 740]
+      },
+      {
+        "label": "text",
+        "caption": "Bold headline across the top, 8 characters or fewer, near-black, no decorations / 顶部通栏加粗标题，8 字以内，近黑色，无装饰。",
+        "text": "核心标题",
+        "bbox": [64, 56, 960, 168]
+      },
+      {
+        "label": "text",
+        "caption": "Promo ribbon at the lower right: saturated red rounded block with bold white text / 右下角促销角标：高饱和红色圆角块，白色加粗文字。",
+        "text": "满 199 减 40",
+        "bbox": [620, 856, 960, 952]
+      }
+    ]
+  }
+}

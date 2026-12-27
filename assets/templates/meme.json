@@ -1,0 +1,34 @@
+{
+  "name": "表情包 1:1",
+  "category": "社交内容",
+  "kind": "skeleton",
+  "desc": "中央大主体 + 顶部描边文案条，经典表情包构图",
+  "doc": {
+    "width": 1024,
+    "height": 1024,
+    "summary": {
+      "caption": "A classic meme layout: one big expressive subject in the center, a single top caption strip with thick outline, generous flat margins / 经典表情包构图：中央一个大而夸张的主体，顶部一条粗描边文案，四周大面积留白。",
+      "meta": ["meme", "sticker"],
+      "canvas": "single",
+      "palette": ["#FDE047", "#111111", "#FFFFFF"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Flat bright backdrop filling the frame, one flat color, no gradient, so the subject reads instantly / 纯色平涂背景铺满全图，不要渐变，让主体一眼读出。",
+        "bbox": [0, 0, 1024, 1024]
+      },
+      {
+        "label": "character",
+        "caption": "The reaction subject, big and expressive and centered: a face, an animal or an object with attitude; replace with your own subject / 反应主体，大而夸张，居中：有戏的脸、动物或带情绪的物品；替换成你的主体。",
+        "bbox": [202, 232, 822, 852]
+      },
+      {
+        "label": "text",
+        "caption": "One heavy black rounded caption with a thick white outline at the top, a single punchline / 顶部一条加黑圆体文案，粗白描边，一句话吐槽。",
+        "text": "一句话吐槽",
+        "bbox": [92, 64, 932, 196]
+      }
+    ]
+  }
+}

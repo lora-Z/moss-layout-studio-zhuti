@@ -1,0 +1,60 @@
+{
+  "name": "漫画条漫 1:8",
+  "category": "漫画分格",
+  "kind": "skeleton",
+  "desc": "三个方形格子竖排（multi_panel），定场-互动-收束的节奏",
+  "doc": {
+    "width": 576,
+    "height": 4608,
+    "summary": {
+      "caption": "A vertical webtoon strip: three square panels stacked top to bottom, reading as establish-interact-resolve / 竖屏条漫：三个方形格子自上而下竖排，节奏为定场-互动-收束。",
+      "meta": ["webtoon", "multi_panel"],
+      "canvas": "multi_panel",
+      "palette": ["#FFFFFF", "#111111", "#94A3B8"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Panel 1 establishing shot filling the first square: place and time of day, wide and calm / 第一格定场镜头铺满上格：地点与时间，大而安静。",
+        "bbox": [0, 0, 576, 1536]
+      },
+      {
+        "label": "character",
+        "caption": "Panel 1 character entering in a medium shot, small against the setting / 第一格人物入画，中景，在场景中显得小。",
+        "bbox": [152, 420, 424, 1330]
+      },
+      {
+        "label": "object",
+        "caption": "Panel 2 background cut close on the interaction zone / 第二格背景切近，聚焦互动区域。",
+        "bbox": [0, 1536, 576, 3072]
+      },
+      {
+        "label": "text",
+        "caption": "One short speech-bubble line at the top left of panel 2 / 第二格左上一句对话气泡。",
+        "text": "对话",
+        "bbox": [36, 1652, 404, 1800]
+      },
+      {
+        "label": "character",
+        "caption": "Panel 2 character reacting, face and shoulders large in frame / 第二格人物做出反应，面部与肩膀占满画面。",
+        "bbox": [152, 2100, 424, 2960]
+      },
+      {
+        "label": "object",
+        "caption": "Panel 3 background pulled back for the closing beat / 第三格背景拉远，收束节奏。",
+        "bbox": [0, 3072, 576, 4608]
+      },
+      {
+        "label": "character",
+        "caption": "Panel 3 final gesture, the figure smaller and walking away / 第三格收尾动作，人物变小，走远。",
+        "bbox": [152, 3560, 424, 4420]
+      },
+      {
+        "label": "text",
+        "caption": "Closing caption strip at the very bottom of panel 3 / 第三格最底部的收尾旁白条。",
+        "text": "旁白",
+        "bbox": [36, 4440, 540, 4560]
+      }
+    ]
+  }
+}

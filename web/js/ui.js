@@ -131,7 +131,12 @@ function fieldHTML(field) {
   if (field.type === 'textarea') {
     return `<label class="field">${label}<textarea name="${esc(field.name)}" rows="${field.rows || 3}" placeholder="${esc(field.placeholder || '')}">${esc(field.value || '')}</textarea></label>`;
   }
-  return `<label class="field">${label}<input name="${esc(field.name)}" type="${field.type || 'text'}" value="${esc(field.value || '')}" placeholder="${esc(field.placeholder || '')}" ${field.type === 'number' ? 'step="1"' : ''}></label>`;
+  // suggestions：文本框带 datalist 候选（可选可填，用于类别这类自由+预设混合场景）
+  const listId = field.suggestions ? `dl-${esc(field.name)}-${Math.random().toString(36).slice(2, 7)}` : '';
+  const datalist = field.suggestions
+    ? `<datalist id="${listId}">${field.suggestions.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>`
+    : '';
+  return `<label class="field">${label}<input name="${esc(field.name)}" type="${field.type || 'text'}" value="${esc(field.value || '')}" placeholder="${esc(field.placeholder || '')}" ${field.type === 'number' ? 'step="1"' : ''}${listId ? ` list="${listId}"` : ''}>${datalist}</label>`;
 }
 
 export function formDialog({ title, message = '', fields = [], okText = '确定', cancelText = '取消', danger = false }) {

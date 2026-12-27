@@ -1,0 +1,40 @@
+{
+  "name": "贺卡 3:2",
+  "category": "卡片",
+  "kind": "skeleton",
+  "desc": "居中插画 + 下方祝福语 + 右下署名，横版贺卡骨架",
+  "doc": {
+    "width": 1152,
+    "height": 768,
+    "summary": {
+      "caption": "A warm greeting card: soft paper backdrop, centered hand-drawn motif, a blessing line under it, small signature at the lower right / 暖调贺卡：柔和纸底，居中手绘主图，下方一行祝福语，右下小署名。",
+      "meta": ["greeting card"],
+      "canvas": "single",
+      "palette": ["#FBF7EF", "#B07D34", "#3A352C"]
+    },
+    "items": [
+      {
+        "label": "object",
+        "caption": "Soft warm paper texture filling the frame, faint mottling, calm edges / 柔和暖纸纹铺满全图，淡淡斑驳，边缘安静。",
+        "bbox": [0, 0, 1152, 768]
+      },
+      {
+        "label": "object",
+        "caption": "A centered hand-drawn motif: a small wreath, a cup or a tiny scene; replace with your own / 居中手绘主图：小花环、杯子或小场景；替换成你的内容。",
+        "bbox": [436, 116, 716, 452]
+      },
+      {
+        "label": "text",
+        "caption": "One handwritten-feel blessing line, centered, deep warm gray / 一行手写感祝福语，居中，暖深灰。",
+        "text": "祝福语",
+        "bbox": [216, 512, 936, 612]
+      },
+      {
+        "label": "text",
+        "caption": "Small right-aligned signature line at the lower right / 右下角右对齐的小署名。",
+        "text": "署名 · 日期",
+        "bbox": [816, 640, 1076, 700]
+      }
+    ]
+  }
+}
