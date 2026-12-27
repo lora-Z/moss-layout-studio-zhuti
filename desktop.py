@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import sys
 import threading
@@ -20,6 +21,7 @@ import traceback
 from pathlib import Path
 
 import webview
+import winreg
 
 import server as server_mod
 from moss import __version__
@@ -54,6 +56,29 @@ def message_box(text, title=APP_TITLE, icon=0x10):
         ctypes.windll.user32.MessageBoxW(None, str(text), title, icon | 0x40000)
     except Exception:  # noqa: BLE001 - 连弹窗都失败就只能写日志
         pass
+
+
+def saved_theme(data_dir):
+    """读页面存的主题偏好，决定窗口底色，避免白天主题下启动先闪深色。"""
+    try:
+        theme = str(json.loads((data_dir / "ui.json").read_text(encoding="utf-8")).get("theme") or "")
+    except (OSError, ValueError):
+        return ""
+    return theme if theme in ("dark", "light", "system") else ""
+
+
+def system_prefers_light():
+    """Windows 应用主题：注册表 AppsUseLightTheme，1 是浅色。"""
+    try:
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        )
+        value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+        winreg.CloseKey(key)
+        return bool(value)
+    except OSError:
+        return False
 
 
 # ── 单实例 ────────────────────────────────────────────────────────────────
@@ -163,6 +188,26 @@ class Bridge:
     def app_info(self):
         return {"version": __version__, "title": APP_TITLE, "desktop": True}
 
+    def save_theme(self, theme):
+        """页面把主题偏好存到 data/ui.json，下次启动用来选窗口底色。"""
+        theme = str(theme or "")
+        if theme not in ("dark", "light", "system"):
+            return False
+        path = app_home() / "data" / "ui.json"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            data["theme"] = theme
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            return True
+        except OSError:
+            return False
+
 
 # ── 启动 ──────────────────────────────────────────────────────────────────
 
@@ -182,13 +227,20 @@ def run():
     print("[%s] window → %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), url))
 
     global _WINDOW
+    theme = saved_theme(data_dir)
+    if theme == "light":
+        bg_color = "#f3f0e8"
+    elif theme == "dark":
+        bg_color = "#0f1216"
+    else:  # system / 没存过：跟随 Windows 应用主题
+        bg_color = "#f3f0e8" if system_prefers_light() else "#0f1216"
     window = webview.create_window(
         APP_TITLE,
         url,
         width=1280,
         height=860,
         min_size=(960, 640),
-        background_color="#0f1216",
+        background_color=bg_color,
         js_api=Bridge(),
     )
     _WINDOW = window

@@ -1,8 +1,10 @@
 import { $, initDialogs } from './ui.js';
 import { mountList } from './list.js';
 import { mountEditor, leaveEditor } from './editor.js';
+import { initTheme } from './theme.js';
 
 initDialogs();
+initTheme();
 
 let current = '';
 
