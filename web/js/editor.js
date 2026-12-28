@@ -546,6 +546,10 @@ function bindBox(el, index) {
     if (event.button !== 0) return;
     const handle = event.target.dataset?.h || '';
     select(index);
+    if (event.altKey && !handle) {
+      startAltCloneDrag(index, event);
+      return;
+    }
     startTransform(index, event, handle);
   });
   el.addEventListener('dblclick', (event) => {
@@ -618,6 +622,55 @@ function syncBboxInputs(index) {
   });
 }
 
+// Alt+拖动复制：副本真正动起来那一刻才插入，pushUndo 记的是插入前的状态，
+// 所以一次 Ctrl+Z 连副本带它的移动一起撤销
+function startAltCloneDrag(index, event) {
+  event.preventDefault();
+  const rect = $('#cv').getBoundingClientRect();
+  const scaleX = S.doc.width / rect.width;
+  const scaleY = S.doc.height / rect.height;
+  const base = S.doc.items[index].bbox.slice();
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let cloneIndex = -1;
+  let moved = false;
+
+  const move = (moveEvent) => {
+    const dx = (moveEvent.clientX - startX) * scaleX;
+    const dy = (moveEvent.clientY - startY) * scaleY;
+    if (!dx && !dy) return;
+    if (!moved) {
+      pushUndo();
+      const clone = JSON.parse(JSON.stringify(S.doc.items[index]));
+      S.doc.items.push(clone);
+      cloneIndex = S.doc.items.length - 1;
+      renderCanvas();
+      select(cloneIndex);
+      moved = true;
+    }
+    const item = S.doc.items[cloneIndex];
+    item.bbox = clampBox([base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy]);
+    const el = $(`#cv .bx[data-i="${cloneIndex}"]`);
+    if (el) paintBox(el, item, cloneIndex);
+    syncBboxInputs(cloneIndex);
+    $('#i-pos').textContent = `${item.bbox[2] - item.bbox[0]}×${item.bbox[3] - item.bbox[1]} px`;
+  };
+
+  const up = () => {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    if (!moved) return;
+    renderCanvas();
+    renderLayers();
+    renderInspector();
+    renderOverlaps();
+    markChanged();
+  };
+
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+}
+
 function select(index) {
   S.sel = index;
   $$('#cv .bx').forEach((el) => {
@@ -680,6 +733,16 @@ function removeItem() {
   pushUndo();
   S.doc.items.splice(S.sel, 1);
   S.sel = clampSel();
+  renderAll();
+  markChanged();
+}
+
+function duplicateSelected() {
+  const item = currentItem();
+  if (!item) return;
+  pushUndo();
+  S.doc.items.push(JSON.parse(JSON.stringify(item)));
+  S.sel = S.doc.items.length - 1;
   renderAll();
   markChanged();
 }
@@ -1342,6 +1405,11 @@ function onKeydown(event) {
   if (meta && event.key.toLowerCase() === 'y') {
     event.preventDefault();
     redo();
+    return;
+  }
+  if (meta && event.key.toLowerCase() === 'd') {
+    event.preventDefault();
+    duplicateSelected();
     return;
   }
   if (event.key === 'Delete' || event.key === 'Backspace') {
