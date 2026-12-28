@@ -228,6 +228,11 @@
           <button class="icon-btn" id="b-del" title="删除选中 Del">
             <svg viewBox="0 0 16 16" class="i"><path d="M3 4h10M6.5 4V2.8h3V4M4.6 4l.7 9h5.4l.7-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
+          <button class="icon-btn" id="b-fit" title="重置视图 Ctrl+0">
+            <svg viewBox="0 0 16 16" class="i"><path d="M2.5 5.5v-2a1 1 0 0 1 1-1h2M10.5 2.5h2a1 1 0 0 1 1 1v2M13.5 10.5v2a1 1 0 0 1-1 1h-2M5.5 13.5h-2a1 1 0 0 1-1-1v-2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="8" r="1.6" fill="currentColor" opacity=".55"/></svg>
+          </button>
+          <span class="vline"></span>
+          <button class="zoom-badge" id="b-zoom" title="缩放比例，点击重置视图">100%</button>
         </div>
         <div class="stage-foot">
           <div class="hints">
@@ -260,6 +265,7 @@
         <div class="insp-head">
           <span class="idx" id="i-num">#1</span>
           <b id="i-kind">物体</b>
+          <em class="i-multi" id="i-multi" hidden></em>
           <span class="dim" id="i-pos"></span>
         </div>
 
@@ -292,9 +298,19 @@
           <input id="f-tags" type="text" placeholder="ceramic, tableware">
         </label>
         <div class="align-row">
+          <button class="btn tiny" data-align="left">左对齐</button>
           <button class="btn tiny" data-align="h">水平居中</button>
+          <button class="btn tiny" data-align="right">右对齐</button>
+        </div>
+        <div class="align-row">
+          <button class="btn tiny" data-align="top">上对齐</button>
           <button class="btn tiny" data-align="v">垂直居中</button>
+          <button class="btn tiny" data-align="bottom">下对齐</button>
           <button class="btn tiny" data-align="fill">铺满画布</button>
+        </div>
+        <div class="align-row">
+          <button class="btn tiny" id="b-dist-x" data-dist="x" title="选中 3 个以上时可用：相邻框边缘间距相等，首尾不动">横向分布</button>
+          <button class="btn tiny" id="b-dist-y" data-dist="y" title="选中 3 个以上时可用：相邻框边缘间距相等，首尾不动">纵向分布</button>
         </div>
         </div>
 

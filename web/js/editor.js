@@ -21,6 +21,11 @@ const S = {
   imageName: '',
   imageUrl: '',
   sel: -1,
+  selGroup: [],
+  zoom: 1,
+  fitW: 0,
+  fitH: 0,
+  spacePan: false,
   dirty: false,
   saving: false,
   pending: false,
@@ -39,6 +44,8 @@ const S = {
 
 let bound = false;
 let saveTimer = null;
+let addCascade = 0;        // 连续在同一可视位置加框的计数，用于逐个错开 24px
+let lastAddCenter = null;  // 上次加框时可视区中心的文档坐标，视图变了就重新计数
 let checkTimer = null;
 let exportTimer = null;
 
@@ -73,7 +80,7 @@ export async function mountEditor(id) {
     const h = item.bbox[3] - item.bbox[1];
     return w >= S.doc.width * 0.94 && h >= S.doc.height * 0.94;
   });
-  S.sel = S.doc.items.length ? (groundIndex === 0 && S.doc.items.length > 1 ? 1 : Math.max(0, groundIndex)) : -1;
+  setSelOnly(S.doc.items.length ? (groundIndex === 0 && S.doc.items.length > 1 ? 1 : Math.max(0, groundIndex)) : -1);
   S.dirty = false;
   S.saving = false;
   S.pending = false;
@@ -113,10 +120,34 @@ export async function leaveEditor() {
 
 const currentItem = () => S.doc?.items?.[S.sel] || null;
 
+const lim = (value, low, high) => Math.max(low, Math.min(high, value));
+
 const clampSel = () => {
   if (!S.doc?.items.length) return -1;
   return Math.max(0, Math.min(S.sel, S.doc.items.length - 1));
 };
+
+// 收拢成单选：主选中项 + 空组
+function setSelOnly(index) {
+  S.sel = index;
+  S.selGroup = index >= 0 ? [index] : [];
+}
+
+// 当前选中的全部元素（组选优先，退化到主选中项）
+const selectedList = () => (S.selGroup.length ? S.selGroup.slice() : (S.sel >= 0 ? [S.sel] : []));
+
+// Shift+点选：切换一个元素的多选状态；主选中项始终是最后点的那一个
+function toggleSel(index) {
+  if (S.selGroup.length > 1 && S.selGroup.includes(index)) {
+    const rest = S.selGroup.filter((i) => i !== index);
+    S.selGroup = rest;
+    if (index === S.sel) S.sel = rest[0];
+  } else if (!S.selGroup.includes(index)) {
+    S.selGroup = S.selGroup.concat(index);
+    S.sel = index;
+  }
+  renderAll();
+}
 
 function setSaveState(text, kind = '') {
   $('#save-state').textContent = text;
@@ -161,7 +192,7 @@ function undo() {
   if (!S.undo.length) return;
   S.redo.push(snapshot());
   S.doc = JSON.parse(S.undo.pop());
-  S.sel = clampSel();
+  setSelOnly(clampSel());
   renderAll();
   markChanged();
 }
@@ -170,7 +201,7 @@ function redo() {
   if (!S.redo.length) return;
   S.undo.push(snapshot());
   S.doc = JSON.parse(S.redo.pop());
-  S.sel = clampSel();
+  setSelOnly(clampSel());
   renderAll();
   markChanged();
 }
@@ -262,6 +293,10 @@ async function overwriteRemote() {
 function renderAll() {
   if (!S.doc) return;
   S.sel = clampSel();
+  if (S.selGroup.length) {
+    const intact = S.selGroup.every((i) => i >= 0 && i < S.doc.items.length) && S.selGroup.includes(S.sel);
+    if (!intact) S.selGroup = S.sel >= 0 ? [S.sel] : [];
+  }
   renderTop();
   renderSummary();
   renderCanvas();
@@ -384,7 +419,9 @@ function paintBox(el, item, index) {
   const tiny = boxW < 200 || boxH < 78;
   const small = boxW < 400 || boxH < 160;
 
-  el.className = `bx${index === S.sel ? ' sel' : ''}${full ? ' full' : ''}${tiny ? ' tiny' : small ? ' small' : ''}`;
+  const inGroup = S.selGroup.includes(index);
+  const main = index === S.sel && S.selGroup.length > 1;
+  el.className = `bx${inGroup ? ' sel' : ''}${main ? ' main' : ''}${full ? ' full' : ''}${tiny ? ' tiny' : small ? ' small' : ''}`;
   el.style.left = `${(x1 / width) * 100}%`;
   el.style.top = `${(y1 / height) * 100}%`;
   el.style.width = `${(boxW / width) * 100}%`;
@@ -434,14 +471,18 @@ function renderLayers() {
     const preview = item.label === 'text'
       ? (item.text || '（无文字）').replace(/\n/g, ' / ')
       : (item.caption || '（无描述）');
-    return `<button class="lrow${index === S.sel ? ' sel' : ''}" data-i="${index}" style="--c:${COLORS[item.label]}">
+    return `<button class="lrow${S.selGroup.includes(index) ? ' sel' : ''}" data-i="${index}" style="--c:${COLORS[item.label]}">
       <i class="ldot"></i><span class="lnum">${index + 1}</span>
       <span class="lprev">${esc(preview.slice(0, 80))}</span>
       <span class="lz">${index + 1}/${items.length}</span>
     </button>`;
   }).join('');
   $$('.lrow', host).forEach((row) => {
-    row.addEventListener('click', () => select(Number(row.dataset.i)));
+    row.addEventListener('click', (event) => {
+      const index = Number(row.dataset.i);
+      if (event.shiftKey) toggleSel(index);
+      else select(index);
+    });
   });
 }
 
@@ -453,6 +494,11 @@ function renderInspector() {
   empty.hidden = Boolean(item);
   $('#i-num').textContent = item ? `#${S.sel + 1}` : '#—';
   $('#i-kind').textContent = item ? KLABEL[item.label] : '没有选中元素';
+  const multi = $('#i-multi');
+  multi.hidden = S.selGroup.length <= 1;
+  multi.textContent = S.selGroup.length > 1 ? `已选 ${S.selGroup.length} 个` : '';
+  $('#b-dist-x').disabled = S.selGroup.length < 3;
+  $('#b-dist-y').disabled = S.selGroup.length < 3;
   $('#i-pos').textContent = item ? `${item.bbox[2] - item.bbox[0]}×${item.bbox[3] - item.bbox[1]} px` : '';
   if (!item) return;
 
@@ -515,7 +561,6 @@ function askText() {
 function fitCanvas() {
   if (!S.doc) return;
   const stage = $('#stage');
-  const cv = $('#cv');
   const availW = Math.max(80, stage.clientWidth - 48);
   const availH = Math.max(80, stage.clientHeight - 48);
   let width = availW;
@@ -528,8 +573,9 @@ function fitCanvas() {
     width = MIN_W;
     height = (width * S.doc.height) / S.doc.width;
   }
-  cv.style.width = `${Math.round(width)}px`;
-  cv.style.height = `${Math.round(height)}px`;
+  S.fitW = Math.round(width);
+  S.fitH = Math.round(height);
+  setCvZoomSize();
 }
 
 function clampBox(box) {
@@ -545,12 +591,19 @@ function bindBox(el, index) {
   el.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
     const handle = event.target.dataset?.h || '';
-    select(index);
+    if (event.shiftKey) {
+      event.preventDefault();
+      toggleSel(index);
+      return;
+    }
+    // 点组内已选中的框：保持多选直接起组拖，松手没拖动才收拢成单选这个框
+    const inGroup = S.selGroup.length > 1 && S.selGroup.includes(index);
+    if (!inGroup) select(index);
     if (event.altKey && !handle) {
       startAltCloneDrag(index, event);
       return;
     }
-    startTransform(index, event, handle);
+    startTransform(index, event, handle, inGroup);
   });
   el.addEventListener('dblclick', (event) => {
     event.preventDefault();
@@ -563,12 +616,15 @@ function bindBox(el, index) {
   });
 }
 
-function startTransform(index, event, handle) {
+function startTransform(index, event, handle, fromGroup = false) {
   event.preventDefault();
   const rect = $('#cv').getBoundingClientRect();
   const scaleX = S.doc.width / rect.width;
   const scaleY = S.doc.height / rect.height;
   const base = S.doc.items[index].bbox.slice();
+  // 多选拖动：拖的是组内框体时整组一起走；四角缩放仍只作用于被拖的那个
+  const groupMove = !handle && S.selGroup.length > 1 && S.selGroup.includes(index);
+  const bases = groupMove ? S.selGroup.map((i) => [i, S.doc.items[i].bbox.slice()]) : null;
   const startX = event.clientX;
   const startY = event.clientY;
   let moved = false;
@@ -579,29 +635,43 @@ function startTransform(index, event, handle) {
     if (!dx && !dy) return;
     if (!moved) {
       pushUndo();
+      addCascade = 0;
       moved = true;
     }
-    const item = S.doc.items[index];
-    if (!handle) {
-      item.bbox = clampBox([base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy]);
+    if (groupMove) {
+      bases.forEach(([i, groupBase]) => {
+        const item = S.doc.items[i];
+        item.bbox = clampBox([groupBase[0] + dx, groupBase[1] + dy, groupBase[2] + dx, groupBase[3] + dy]);
+        const el = $(`#cv .bx[data-i="${i}"]`);
+        if (el) paintBox(el, item, i);
+      });
     } else {
-      let [x1, y1, x2, y2] = base;
-      if (handle.includes('w')) x1 = Math.max(0, Math.min(base[2] - 10, base[0] + dx));
-      if (handle.includes('e')) x2 = Math.min(S.doc.width, Math.max(base[0] + 10, base[2] + dx));
-      if (handle.includes('n')) y1 = Math.max(0, Math.min(base[3] - 10, base[1] + dy));
-      if (handle.includes('s')) y2 = Math.min(S.doc.height, Math.max(base[1] + 10, base[3] + dy));
-      item.bbox = [x1, y1, x2, y2].map((value) => Math.round(value));
+      const item = S.doc.items[index];
+      if (!handle) {
+        item.bbox = clampBox([base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy]);
+      } else {
+        let [x1, y1, x2, y2] = base;
+        if (handle.includes('w')) x1 = Math.max(0, Math.min(base[2] - 10, base[0] + dx));
+        if (handle.includes('e')) x2 = Math.min(S.doc.width, Math.max(base[0] + 10, base[2] + dx));
+        if (handle.includes('n')) y1 = Math.max(0, Math.min(base[3] - 10, base[1] + dy));
+        if (handle.includes('s')) y2 = Math.min(S.doc.height, Math.max(base[1] + 10, base[3] + dy));
+        item.bbox = [x1, y1, x2, y2].map((value) => Math.round(value));
+      }
+      const el = $(`#cv .bx[data-i="${index}"]`);
+      if (el) paintBox(el, item, index);
     }
-    const el = $(`#cv .bx[data-i="${index}"]`);
-    if (el) paintBox(el, item, index);
     syncBboxInputs(index);
+    const item = S.doc.items[index];
     $('#i-pos').textContent = `${item.bbox[2] - item.bbox[0]}×${item.bbox[3] - item.bbox[1]} px`;
   };
 
   const up = () => {
     document.removeEventListener('pointermove', move);
     document.removeEventListener('pointerup', up);
-    if (!moved) return;
+    if (!moved) {
+      if (fromGroup) select(index);
+      return;
+    }
     renderCanvas();
     renderLayers();
     renderInspector();
@@ -613,6 +683,125 @@ function startTransform(index, event, handle) {
   document.addEventListener('pointerup', up);
 }
 
+/* ── 框选 ─────────────────────────────────────────────────────────────── */
+
+const boxesIntersect = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+
+// 画布空白处拖拽框选：碰到的元素全部入组；空白单击 = 取消选择
+function startMarquee(event) {
+  const cv = $('#cv');
+  const rect = cv.getBoundingClientRect();
+  const scaleX = S.doc.width / rect.width;
+  const scaleY = S.doc.height / rect.height;
+  const toDoc = (clientX, clientY) => [
+    Math.round((clientX - rect.left) * scaleX),
+    Math.round((clientY - rect.top) * scaleY),
+  ];
+  const docStart = toDoc(event.clientX, event.clientY);
+  let overlay = null;
+  let box = null;
+
+  const move = (moveEvent) => {
+    const p = toDoc(moveEvent.clientX, moveEvent.clientY);
+    const b = [
+      Math.min(docStart[0], p[0]), Math.min(docStart[1], p[1]),
+      Math.max(docStart[0], p[0]), Math.max(docStart[1], p[1]),
+    ];
+    if (b[2] - b[0] < 4 && b[3] - b[1] < 4) return;
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.className = 'marquee';
+      cv.appendChild(overlay);
+    }
+    box = b;
+    overlay.style.left = `${(b[0] / S.doc.width) * 100}%`;
+    overlay.style.top = `${(b[1] / S.doc.height) * 100}%`;
+    overlay.style.width = `${((b[2] - b[0]) / S.doc.width) * 100}%`;
+    overlay.style.height = `${((b[3] - b[1]) / S.doc.height) * 100}%`;
+  };
+
+  const up = () => {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    overlay?.remove();
+    if (!box) {
+      setSelOnly(-1);
+    } else {
+      const hits = S.doc.items
+        .map((item, i) => [boxesIntersect(item.bbox, box), i])
+        .filter(([hit]) => hit)
+        .map(([, i]) => i);
+      if (hits.length) {
+        S.selGroup = hits;
+        S.sel = hits[hits.length - 1];
+      } else {
+        setSelOnly(-1);
+      }
+    }
+    renderAll();
+  };
+
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+}
+
+/* ── 视图缩放 ─────────────────────────────────────────────────────────── */
+
+// 布局式缩放：zoom 直接乘进画布实际尺寸（整数像素），不用 transform——
+// 非整数倍数下也落在整像素上，没有亚像素定位，从根上避免抖动。
+// 标签/网格/边框通过 --zx 变量继续跟随缩放。
+function setCvZoomSize() {
+  const cv = $('#cv');
+  cv.style.width = `${Math.round(S.fitW * S.zoom)}px`;
+  cv.style.height = `${Math.round(S.fitH * S.zoom)}px`;
+  cv.style.setProperty('--zx', String(S.zoom));
+}
+
+// anchor = 光标位置：缩放前后光标下的文档点保持不动
+function applyZoom(anchor) {
+  const cv = $('#cv');
+  const stage = $('#stage');
+  if (anchor) {
+    const rect1 = cv.getBoundingClientRect();
+    const docX = (anchor.cx - rect1.left) * S.doc.width / rect1.width;
+    const docY = (anchor.cy - rect1.top) * S.doc.height / rect1.height;
+    setCvZoomSize();
+    const rect2 = cv.getBoundingClientRect();
+    stage.scrollLeft += (rect2.left - anchor.cx) + docX * (rect2.width / S.doc.width);
+    stage.scrollTop += (rect2.top - anchor.cy) + docY * (rect2.height / S.doc.height);
+  } else {
+    setCvZoomSize();
+  }
+  $('#b-zoom').textContent = `${Math.round(S.zoom * 100)}%`;
+}
+
+function resetView() {
+  S.zoom = 1;
+  applyZoom();
+}
+
+// Ctrl+滚轮在 WebView2/Edge 里会被平滑化成高频小事件；
+// 先记目标缩放，rAF 合成一帧一次应用，避免逐事件抖动
+let zoomRaf = 0;
+let zoomAnchor = null;
+
+function onStageWheel(event) {
+  if (!event.ctrlKey) return;
+  event.preventDefault();
+  if (!S.doc) return;
+  const next = Math.min(5, Math.max(0.2, S.zoom * Math.exp(-event.deltaY * 0.0018)));
+  if (next === S.zoom) return;
+  S.zoom = next;
+  zoomAnchor = { cx: event.clientX, cy: event.clientY };
+  if (!zoomRaf) {
+    zoomRaf = requestAnimationFrame(() => {
+      zoomRaf = 0;
+      applyZoom(zoomAnchor);
+      zoomAnchor = null;
+    });
+  }
+}
+
 function syncBboxInputs(index) {
   const item = S.doc.items[index];
   if (!item) return;
@@ -622,17 +811,21 @@ function syncBboxInputs(index) {
   });
 }
 
-// Alt+拖动复制：副本真正动起来那一刻才插入，pushUndo 记的是插入前的状态，
-// 所以一次 Ctrl+Z 连副本带它的移动一起撤销
+// Alt+拖动复制：单选复制单个，多选整组复制（副本保持为多选组，原组不动）。
+// 副本真正动起来那一刻才插入，pushUndo 记的是插入前的状态，
+// 所以一次 Ctrl+Z 连副本带它们的移动一起撤销
 function startAltCloneDrag(index, event) {
   event.preventDefault();
   const rect = $('#cv').getBoundingClientRect();
   const scaleX = S.doc.width / rect.width;
   const scaleY = S.doc.height / rect.height;
-  const base = S.doc.items[index].bbox.slice();
+  const group = S.selGroup.length > 1 && S.selGroup.includes(index);
+  const sources = group ? selectedList() : [index];
+  const bases = sources.map((i) => S.doc.items[i].bbox.slice());
+  const grabSlot = sources.indexOf(index);
   const startX = event.clientX;
   const startY = event.clientY;
-  let cloneIndex = -1;
+  let cloneBase = -1;
   let moved = false;
 
   const move = (moveEvent) => {
@@ -641,19 +834,24 @@ function startAltCloneDrag(index, event) {
     if (!dx && !dy) return;
     if (!moved) {
       pushUndo();
-      const clone = JSON.parse(JSON.stringify(S.doc.items[index]));
-      S.doc.items.push(clone);
-      cloneIndex = S.doc.items.length - 1;
+      const start = S.doc.items.length;
+      sources.forEach((i) => S.doc.items.push(JSON.parse(JSON.stringify(S.doc.items[i]))));
+      cloneBase = start;
+      S.sel = start + grabSlot;
+      S.selGroup = sources.map((_, k) => start + k);
       renderCanvas();
-      select(cloneIndex);
       moved = true;
     }
-    const item = S.doc.items[cloneIndex];
-    item.bbox = clampBox([base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy]);
-    const el = $(`#cv .bx[data-i="${cloneIndex}"]`);
-    if (el) paintBox(el, item, cloneIndex);
-    syncBboxInputs(cloneIndex);
-    $('#i-pos').textContent = `${item.bbox[2] - item.bbox[0]}×${item.bbox[3] - item.bbox[1]} px`;
+    bases.forEach((base, k) => {
+      const item = S.doc.items[cloneBase + k];
+      item.bbox = clampBox([base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy]);
+      const el = $(`#cv .bx[data-i="${cloneBase + k}"]`);
+      if (el) paintBox(el, item, cloneBase + k);
+    });
+    const primaryIndex = cloneBase + grabSlot;
+    const primary = S.doc.items[primaryIndex];
+    syncBboxInputs(primaryIndex);
+    $('#i-pos').textContent = `${primary.bbox[2] - primary.bbox[0]}×${primary.bbox[3] - primary.bbox[1]} px`;
   };
 
   const up = () => {
@@ -673,9 +871,11 @@ function startAltCloneDrag(index, event) {
 
 function select(index) {
   S.sel = index;
+  S.selGroup = [index];
   $$('#cv .bx').forEach((el) => {
     const current = Number(el.dataset.i);
     el.classList.toggle('sel', current === index);
+    el.classList.remove('main');
     el.style.zIndex = current === index ? 999 : 10 + current;
   });
   renderLayers();
@@ -685,10 +885,30 @@ function select(index) {
 
 /* ── 编辑动作 ─────────────────────────────────────────────────────────── */
 
+// 当前视口与画布交集的文档坐标范围：新建元素落在它的中心（看到哪就加到哪）
+function visibleDocRect() {
+  const cvR = $('#cv').getBoundingClientRect();
+  const stR = $('#stage').getBoundingClientRect();
+  const kx = S.doc.width / cvR.width;
+  const ky = S.doc.height / cvR.height;
+  return {
+    x1: lim((Math.max(cvR.left, stR.left) - cvR.left) * kx, 0, S.doc.width),
+    y1: lim((Math.max(cvR.top, stR.top) - cvR.top) * ky, 0, S.doc.height),
+    x2: lim((Math.min(cvR.right, stR.right) - cvR.left) * kx, 0, S.doc.width),
+    y2: lim((Math.min(cvR.bottom, stR.bottom) - cvR.top) * ky, 0, S.doc.height),
+  };
+}
+
 function addItem(kind = 'text') {
-  pushUndo();
   const width = S.doc.width;
   const height = S.doc.height;
+  const vis = kind === 'ground' ? null : visibleDocRect();
+  const visCx = vis ? (vis.x1 + vis.x2) / 2 : 0;
+  const visCy = vis ? (vis.y1 + vis.y2) / 2 : 0;
+  // 视图没动且没拖过元素时才续接错开计数；拖动或换视图都重新从原点开始
+  const cascade = vis && lastAddCenter
+    && Math.abs(lastAddCenter[0] - visCx) < 1 && Math.abs(lastAddCenter[1] - visCy) < 1 ? addCascade : 0;
+  pushUndo();
   let item;
   if (kind === 'ground') {
     item = {
@@ -700,22 +920,25 @@ function addItem(kind = 'text') {
       bbox: [0, 0, width, height],
     };
   } else {
-    const boxW = Math.round(width * 0.36);
-    const boxH = Math.round(height * 0.1);
+    // 自适应尺寸：fit 视图即画布比例 36%×10%；高倍缩放时约取可视区的一半
+    const boxW = Math.max(48, Math.min(Math.round(width * 0.36), Math.round((vis.x2 - vis.x1) * 0.6)));
+    const boxH = Math.max(32, Math.min(Math.round(height * 0.1), Math.round((vis.y2 - vis.y1) * 0.6)));
+    const off = cascade * 24;
+    const bx = lim(visCx - boxW / 2 + off, 0, width - boxW);
+    const by = lim(visCy - boxH / 2 + off, 0, height - boxH);
     item = {
       label: 'text',
       text: '',
       caption: '',
       tags: [],
       palette: [],
-      bbox: [
-        Math.round((width - boxW) / 2), Math.round((height - boxH) / 2),
-        Math.round((width + boxW) / 2), Math.round((height + boxH) / 2),
-      ],
+      bbox: [Math.round(bx), Math.round(by), Math.round(bx + boxW), Math.round(by + boxH)],
     };
+    addCascade = cascade + 1;
+    lastAddCenter = [visCx, visCy];
   }
   S.doc.items.push(item);
-  S.sel = S.doc.items.length - 1;
+  setSelOnly(S.doc.items.length - 1);
   renderAll();
   markChanged();
   setTimeout(() => {
@@ -729,40 +952,108 @@ function addItem(kind = 'text') {
 }
 
 function removeItem() {
-  if (!S.doc.items.length) return;
+  const list = selectedList();
+  if (!list.length) return;
   pushUndo();
-  S.doc.items.splice(S.sel, 1);
-  S.sel = clampSel();
+  list.sort((a, b) => b - a).forEach((i) => S.doc.items.splice(i, 1));
+  setSelOnly(clampSel());
   renderAll();
   markChanged();
 }
 
 function duplicateSelected() {
-  const item = currentItem();
-  if (!item) return;
+  const list = selectedList();
+  if (!list.length) return;
   pushUndo();
-  S.doc.items.push(JSON.parse(JSON.stringify(item)));
-  S.sel = S.doc.items.length - 1;
+  const clones = list.map((i) => JSON.parse(JSON.stringify(S.doc.items[i])));
+  const start = S.doc.items.length;
+  S.doc.items.push(...clones);
+  S.sel = start + clones.length - 1;
+  S.selGroup = clones.map((_, k) => start + k);
   renderAll();
   markChanged();
 }
 
+const groupBounds = (items) => ({
+  x1: Math.min(...items.map((o) => o.bbox[0])),
+  x2: Math.max(...items.map((o) => o.bbox[2])),
+  y1: Math.min(...items.map((o) => o.bbox[1])),
+  y2: Math.max(...items.map((o) => o.bbox[3])),
+});
+
+// 对齐：居中以画布为基准；左/右对齐单选贴画布边缘、多选对齐选区公共边界（Figma 语义）；
+// 铺满画布在多选时整组等比拉伸
 function alignSelected(mode) {
-  const item = currentItem();
-  if (!item) return;
-  const [x1, y1, x2, y2] = item.bbox;
-  const boxW = x2 - x1;
-  const boxH = y2 - y1;
+  const list = selectedList();
+  if (!list.length) return;
+  const items = list.map((i) => S.doc.items[i]);
+  const single = items.length === 1;
+  const bounds = single ? null : groupBounds(items);
   pushUndo();
-  if (mode === 'h') {
-    const left = Math.round((S.doc.width - boxW) / 2);
-    item.bbox = [left, y1, left + boxW, y2];
-  } else if (mode === 'v') {
-    const top = Math.round((S.doc.height - boxH) / 2);
-    item.bbox = [x1, top, x2, top + boxH];
+  if (mode === 'fill' && !single) {
+    const kx = S.doc.width / (bounds.x2 - bounds.x1);
+    const ky = S.doc.height / (bounds.y2 - bounds.y1);
+    items.forEach((o) => {
+      o.bbox = [
+        Math.round((o.bbox[0] - bounds.x1) * kx), Math.round((o.bbox[1] - bounds.y1) * ky),
+        Math.round((o.bbox[2] - bounds.x1) * kx), Math.round((o.bbox[3] - bounds.y1) * ky),
+      ];
+    });
   } else {
-    item.bbox = [0, 0, S.doc.width, S.doc.height];
+    items.forEach((item) => {
+      const [x1, y1, x2, y2] = item.bbox;
+      const boxW = x2 - x1;
+      const boxH = y2 - y1;
+      if (mode === 'h') {
+        const left = Math.round((S.doc.width - boxW) / 2);
+        item.bbox = [left, y1, left + boxW, y2];
+      } else if (mode === 'v') {
+        const top = Math.round((S.doc.height - boxH) / 2);
+        item.bbox = [x1, top, x2, top + boxH];
+      } else if (mode === 'top') {
+        const top = single ? 0 : bounds.y1;
+        item.bbox = [x1, top, x2, top + boxH];
+      } else if (mode === 'bottom') {
+        const top = single ? S.doc.height - boxH : bounds.y2 - boxH;
+        item.bbox = [x1, top, x2, top + boxH];
+      } else if (mode === 'left') {
+        const left = single ? 0 : bounds.x1;
+        item.bbox = [left, y1, left + boxW, y2];
+      } else if (mode === 'right') {
+        const left = single ? S.doc.width - boxW : bounds.x2 - boxW;
+        item.bbox = [left, y1, left + boxW, y2];
+      } else {
+        item.bbox = [0, 0, S.doc.width, S.doc.height];
+      }
+    });
   }
+  renderAll();
+  markChanged();
+}
+
+// 等间隙分布：首尾两框不动，中间各框挪到相邻边缘空隙相等；少于 3 个不操作
+function distributeSelected(axis) {
+  const list = selectedList();
+  if (list.length < 3) return;
+  const horizontal = axis === 'x';
+  const start = (o) => (horizontal ? o.bbox[0] : o.bbox[1]);
+  const end = (o) => (horizontal ? o.bbox[2] : o.bbox[3]);
+  const size = (o) => end(o) - start(o);
+  const sorted = list.map((i) => S.doc.items[i]).sort((a, b) => start(a) - start(b));
+  const span = end(sorted[sorted.length - 1]) - start(sorted[0]);
+  const totalSizes = sorted.reduce((sum, o) => sum + size(o), 0);
+  const gap = (span - totalSizes) / (sorted.length - 1);
+  pushUndo();
+  let cursor = start(sorted[0]);
+  sorted.forEach((o) => {
+    const [x1, y1, x2, y2] = o.bbox;
+    if (horizontal) {
+      o.bbox = [Math.round(cursor), y1, Math.round(cursor + size(o)), y2];
+    } else {
+      o.bbox = [x1, Math.round(cursor), x2, Math.round(cursor + size(o))];
+    }
+    cursor += size(o) + gap;
+  });
   renderAll();
   markChanged();
 }
@@ -1109,6 +1400,48 @@ function bind() {
   $('#b-redo').addEventListener('click', redo);
   $('#b-add').addEventListener('click', () => addItem('text'));
   $('#b-del').addEventListener('click', removeItem);
+  $('#b-fit').addEventListener('click', resetView);
+  $('#b-zoom').addEventListener('click', resetView);
+  $('#stage').addEventListener('wheel', onStageWheel, { passive: false });
+  $('#cv').addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    if (event.target !== $('#cv')) return;
+    startMarquee(event);
+  });
+
+  // 松开空格退出平移（keyup 不看焦点在哪，保证一定退出）
+  document.addEventListener('keyup', (event) => {
+    if (event.code !== 'Space') return;
+    S.spacePan = false;
+    $('#stage').classList.remove('space-pan', 'panning');
+  });
+  window.addEventListener('blur', () => {
+    S.spacePan = false;
+    $('#stage').classList.remove('space-pan', 'panning');
+  });
+  // 空格平移：捕获阶段拦在框拖拽/框选之前，画布任何位置按下都走平移
+  $('#stage').addEventListener('pointerdown', (event) => {
+    if (!S.spacePan || event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const stage = $('#stage');
+    stage.classList.add('panning');
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const scrollLeft = stage.scrollLeft;
+    const scrollTop = stage.scrollTop;
+    const move = (moveEvent) => {
+      stage.scrollLeft = scrollLeft - (moveEvent.clientX - startX);
+      stage.scrollTop = scrollTop - (moveEvent.clientY - startY);
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      stage.classList.remove('panning');
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  }, true);
   $('#b-image').addEventListener('click', () => $('#file-image').click());
   $('#b-image-clear').addEventListener('click', clearImage);
   $('#file-image').addEventListener('change', async (event) => {
@@ -1202,6 +1535,8 @@ function bind() {
     if (button) addItem(button.dataset.add);
     const align = event.target.closest('[data-align]');
     if (align) alignSelected(align.dataset.align);
+    const dist = event.target.closest('[data-dist]');
+    if (dist) distributeSelected(dist.dataset.dist);
   });
 
   // 检查器
@@ -1394,7 +1729,22 @@ function onKeydown(event) {
     openExport();
     return;
   }
+  if (meta && event.key === '0') {
+    event.preventDefault();
+    resetView();
+    return;
+  }
   if (typing) return;
+
+  // 按住空格 = 抓手平移画布；输入框里不受影响（上面 typing 已拦截）
+  if (event.code === 'Space') {
+    event.preventDefault();
+    if (!S.spacePan) {
+      S.spacePan = true;
+      $('#stage').classList.add('space-pan');
+    }
+    return;
+  }
 
   if (meta && event.key.toLowerCase() === 'z') {
     event.preventDefault();
@@ -1418,8 +1768,8 @@ function onKeydown(event) {
     removeItem();
     return;
   }
-  const item = currentItem();
-  if (!item) return;
+  const list = selectedList();
+  if (!list.length) return;
   const step = event.shiftKey ? 10 : 1;
   let delta = null;
   if (event.key === 'ArrowLeft') delta = [-step, 0];
@@ -1429,10 +1779,13 @@ function onKeydown(event) {
   if (!delta) return;
   event.preventDefault();
   pushUndo();
-  item.bbox = clampBox([
-    item.bbox[0] + delta[0], item.bbox[1] + delta[1],
-    item.bbox[2] + delta[0], item.bbox[3] + delta[1],
-  ]);
+  list.forEach((i) => {
+    const item = S.doc.items[i];
+    item.bbox = clampBox([
+      item.bbox[0] + delta[0], item.bbox[1] + delta[1],
+      item.bbox[2] + delta[0], item.bbox[3] + delta[1],
+    ]);
+  });
   renderAll();
   markChanged();
 }
